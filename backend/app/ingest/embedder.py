@@ -132,9 +132,11 @@ def embed_and_store(chunks: List[Document], repo_name: Optional[str] = None) -> 
         try:
             # Delete old chunks for this repo if they exist
             logger.info(f"Removing any existing vectors for repository: {repo_name}")
-            vector_store._collection.delete(where={"repo": repo_name})
+            repository = chunks[0].metadata.get("repository") if chunks else None
+            if repository:
+                vector_store._collection.delete(where={"repository": repository})
         except Exception as e:
-            logger.debug(f"No existing vectors to delete for {repo_name}: {e}")
+            raise RuntimeError("Failed to replace previous index") from e
 
     logger.info(
         f"Embedding {len(chunks)} chunks using {settings.embedding_provider} "

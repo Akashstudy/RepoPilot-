@@ -59,3 +59,13 @@ USE_CHROMA_MINILM=1 python -m pytest -q
 ```
 
 The container build uses the Next.js standalone server and packages the FastAPI runtime separately. Evaluation and event pipeline dependencies remain in backend/requirements.txt. For a network with a private certificate authority, both Dockerfiles accept an optional BuildKit secret named ca containing the trusted PEM bundle for package downloads.
+
+## Answer modes and index migration
+
+Re-index each repository after upgrading. New indexes include the full repository URL and the checked-out commit. Existing name-only indexes cannot safely distinguish two owners with the same repository name. To pick up future commits, ingest the repository again.
+
+The browser defaults to Balanced. Both POST endpoints accept a mode. Fast streams a short answer without a verification call. Balanced uses the lightweight model to draft and check the answer. Deep retrieves more context and uses the larger model for generation. These modes use indexed repository evidence only. Clients that omit mode retain the original LangGraph workflow, including optional web search.
+
+The streaming endpoint sends status, token and done events. Treat tokens as a provisional draft. Only the final done event contains the accepted answer and source links. An error or interrupted stream invalidates the draft. The verified flag records a model check, which can still miss errors. Fast returns null for this field.
+
+Hybrid retrieval combines embedding matches and BM25 over up to 3,000 chunks, with filename boosts. A per-process cache holds up to 128 successful answers for ten minutes. Each lookup still retrieves evidence and checks the revision, context, provider, models, mode and conversation history. Failed checks are never cached. Restarts clear the cache.

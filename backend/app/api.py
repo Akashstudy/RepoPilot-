@@ -19,10 +19,11 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from typing import Optional, Dict, Any, List
+from typing import Literal, Optional, Dict, Any, List
 
 from app.config import settings
 from app.agent.llm import provider, model_name, configuration_error
+from app.agent.answers import events
 from app.agent.graph import get_agent
 from app.agent.state import GraphState
 from app.ingest.embedder import ingest_git_repo, get_vector_store_stats
@@ -68,6 +69,7 @@ app.add_middleware(
 
 # ── Request / Response Models ────────────────────────────
 class AskRequest(BaseModel):
+    mode: Optional[Literal["fast", "balanced", "deep"]] = None
     question: str = Field(..., min_length=1, description="The question to ask")
     repo_url: str = Field(..., description="The repository URL to query against")
     session_id: Optional[str] = Field(
@@ -88,7 +90,9 @@ class Citation(BaseModel):
 class AskResponse(BaseModel):
     answer: str
     citations: List[Citation]
-    confidence: float
+    confidence: Optional[float] = None
+    verified: Optional[bool] = None
+    cached: bool = False
     session_id: str
 
 
@@ -183,125 +187,64 @@ async def ingest(request: IngestRequest):
         raise HTTPException(status_code=500, detail=f"Ingestion failed: {str(e)}")
 
 
-@app.post("/ask", response_model=AskResponse)
-async def ask(request: AskRequest):
-    """
-    Ask a question about the repository codebase.
-    """
+def prepare(request):
     try:
-        validated_url = validate_git_repo_url(request.repo_url)
-    except ValueError as val_err:
-        raise HTTPException(status_code=400, detail=str(val_err))
-
+        request.repo_url = validate_git_repo_url(request.repo_url)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    if not request.question.strip():
+        raise HTTPException(status_code=422, detail="Enter a question.")
     if error := configuration_error():
         raise HTTPException(status_code=503, detail=error)
-    session_id = request.session_id or str(uuid.uuid4())
+    return request.session_id or str(uuid.uuid4())
 
-    initial_state: GraphState = {
-        "question": request.question.strip(),
-        "repo_url": validated_url,
-        "documents": [],
-        "generation": "",
-        "web_search_needed": False,
-        "confidence_score": 0.0,
-        "citations": [],
-        "trace_events": [],
-        "retry_count": 0,
-        "route_decision": "",
-        "session_id": session_id,
-        "chat_history": request.history or [],
-    }
 
+def answer_events(request, session_id):
     try:
-        agent = get_agent()
-        result = await asyncio.to_thread(agent.invoke, initial_state)
+        # Preserve the original LangGraph contract for clients that omit mode.
+        if request.mode is None:
+            state: GraphState = {
+                "question": request.question.strip(), "repo_url": request.repo_url,
+                "chat_history": request.history or [], "session_id": session_id,
+                "documents": [], "generation": "", "web_search_needed": False,
+                "confidence_score": 0.0, "citations": [], "trace_events": [],
+                "retry_count": 0, "route_decision": "",
+            }
+            for update in get_agent().stream(state, stream_mode="updates"):
+                for node, data in update.items():
+                    state.update(data)
+                    yield {"type": "node_update", "node": node,
+                           "data": {k: v for k, v in data.items() if k != "documents"}}
+            yield {"type": "done", "session_id": session_id, "answer": state["generation"],
+                   "citations": state["citations"], "confidence": state["confidence_score"]}
+            return
+        for event in events(request):
+            if event["type"] == "done":
+                event = {**event, "session_id": session_id}
+            yield event
+    except Exception as error:
+        logger.error("Answer failed (%s)", type(error).__name__)
+        yield {"type": "error", "message": "Could not complete the answer. Check the index, provider and quota."}
 
-        citations_data = []
-        for c in result.get("citations", []):
-            citations_data.append(
-                Citation(
-                    source=c.get("source", ""),
-                    url=c.get("url", ""),
-                    type=c.get("type", "code"),
-                    lines=c.get("lines", 0),
-                )
-            )
 
-        return AskResponse(
-            answer=result.get("generation", "I couldn't generate an answer based on the repository context."),
-            citations=citations_data,
-            confidence=result.get("confidence_score", 0.8),
-            session_id=session_id,
-        )
-    except Exception as e:
-        logger.error(f"Agent invocation failed: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=500, detail="Model request failed. Check the selected provider, key and quota."
-        )
+@app.post("/ask", response_model=AskResponse)
+def ask(request: AskRequest):
+    for event in answer_events(request, prepare(request)):
+        if event["type"] == "done":
+            return AskResponse(**event)
+        if event["type"] == "error":
+            raise HTTPException(status_code=502, detail=event["message"])
 
 
 @app.post("/ask/stream")
-async def ask_stream(request: AskRequest):
-    """
-    Ask a question with Server-Sent Events streaming.
-    """
-    try:
-        validated_url = validate_git_repo_url(request.repo_url)
-    except ValueError as val_err:
-        raise HTTPException(status_code=400, detail=str(val_err))
+def ask_stream(request: AskRequest):
+    session_id = prepare(request)
 
-    if error := configuration_error():
-        raise HTTPException(status_code=503, detail=error)
-    session_id = request.session_id or str(uuid.uuid4())
+    def stream():
+        for event in answer_events(request, session_id):
+            yield f"data: {json.dumps(event, default=str)}\n\n"
 
-    initial_state: GraphState = {
-        "question": request.question.strip(),
-        "repo_url": validated_url,
-        "documents": [],
-        "generation": "",
-        "web_search_needed": False,
-        "confidence_score": 0.0,
-        "citations": [],
-        "trace_events": [],
-        "retry_count": 0,
-        "route_decision": "",
-        "session_id": session_id,
-        "chat_history": request.history or [],
-    }
-
-    async def event_generator():
-        """Generate SSE events from the agent's node transitions."""
-        try:
-            agent = get_agent()
-
-            for event in agent.stream(initial_state, stream_mode="updates"):
-                for node_name, node_output in event.items():
-                    sse_data = json.dumps(
-                        {
-                            "type": "node_update",
-                            "node": node_name,
-                            "data": {
-                                k: v
-                                for k, v in node_output.items()
-                                if k not in ("documents",)
-                            },
-                        },
-                        default=str,
-                    )
-                    yield f"data: {sse_data}\n\n"
-
-            yield f"data: {json.dumps({'type': 'done', 'session_id': session_id})}\n\n"
-
-        except Exception as e:
-            error_data = json.dumps({"type": "error", "message": "Model request failed. Check provider configuration."})
-            yield f"data: {error_data}\n\n"
-
-    return StreamingResponse(
-        event_generator(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Session-ID": session_id,
-        },
-    )
+    return StreamingResponse(stream(), media_type="text/event-stream", headers={
+        "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no",
+        "X-Session-ID": session_id,
+    })

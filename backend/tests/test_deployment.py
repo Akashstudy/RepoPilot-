@@ -1,5 +1,5 @@
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 
 from app.ingest.loader import GitRepoLoader
 from app.ingest.embedder import ChromaMiniLMEmbeddings
@@ -13,10 +13,12 @@ def test_loader_reads_regular_files_and_skips_links(tmp_path):
         root = Path(directory)
         (root / "README.md").write_text("public docs")
         (root / "link.md").symlink_to(outside)
+        return Mock(**{"head.commit.hexsha": "abc123"})
 
     with patch("app.ingest.loader.Repo.clone_from", side_effect=populate):
         docs = GitRepoLoader("https://github.com/example/project").load_all()
     assert any(d.page_content == "public docs" for d in docs)
+    assert any(d.metadata["url"].endswith("/blob/abc123/README.md") for d in docs)
     assert all("private text" not in d.page_content for d in docs)
 
 

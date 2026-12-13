@@ -8,6 +8,7 @@ from langchain_core.documents import Document
 from app.agent.state import GraphState
 from app.ingest.embedder import get_vector_store
 from app.config import settings
+from app.ingest.loader import repo_key
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +40,7 @@ def retrieve(state: GraphState) -> dict:
 
     vector_store = get_vector_store()
     
-    search_filter = {"repo": repo_name} if repo_name else None
+    search_filter = {"repository": repo_key(repo_url)} if repo_name else None
     
     # Retrieve top K documents from similarity search
     retriever = vector_store.as_retriever(
@@ -70,7 +71,7 @@ def retrieve(state: GraphState) -> dict:
                 search_type="similarity",
                 search_kwargs={
                     "k": 2,
-                    "filter": {"$and": [{"repo": repo_name}, {"type": "architecture"}]},
+                    "filter": {"$and": [{"repository": repo_key(repo_url)}, {"type": "architecture"}]},
                 },
             )
             arch_docs = arch_retriever.invoke(f"{repo_name} architecture directory structure overview")
@@ -91,7 +92,7 @@ def retrieve(state: GraphState) -> dict:
                     "source": source,
                     "url": doc.metadata.get("url", ""),
                     "type": doc.metadata.get("type", "unknown"),
-                    "lines": doc.metadata.get("line_count", 0),
+                    "lines": doc.metadata.get("line_start", 0),
                 }
             )
             seen_sources.add(source)

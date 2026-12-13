@@ -14,6 +14,7 @@ export interface ChatMessage {
     lines?: number;
   }>;
   confidence?: number;
+  review?: string;
 }
 
 export interface ChatSession {

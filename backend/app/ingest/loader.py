@@ -152,6 +152,11 @@ KEY_CONFIG_FILES: Set[str] = {
 }
 
 
+def repo_key(url: str) -> str:
+    url = url.rstrip("/").removesuffix(".git")
+    return url.lower() if urlparse(url).hostname == "github.com" else url
+
+
 class GitRepoLoader:
     """Loads and profiles documents from a cloned Git repository."""
 
@@ -264,7 +269,8 @@ class GitRepoLoader:
         with tempfile.TemporaryDirectory() as temp_dir:
             try:
                 logger.info(f"Cloning {self.repo_url} into temporary directory {temp_dir}...")
-                Repo.clone_from(self.repo_url, temp_dir, depth=1)
+                clone = Repo.clone_from(self.repo_url, temp_dir, depth=1)
+                revision = clone.head.commit.hexsha
 
                 for root, dirs, files in os.walk(temp_dir):
                     # Filter out ignored directories in place
@@ -321,7 +327,7 @@ class GitRepoLoader:
                                         "type": file_type,
                                         "repo": self.repo_name,
                                         "line_count": line_count,
-                                        "url": f"{self.repo_url}/blob/main/{rel_path}",
+                                        "url": f"{self.repo_url.removesuffix('.git')}/blob/{revision}/{rel_path}",
                                     },
                                 )
                             )
@@ -341,4 +347,6 @@ class GitRepoLoader:
             f"Successfully indexed {len(docs)} documents from {self.repo_name} "
             f"(including architecture overview, code, configs, and docs)"
         )
+        for doc in docs:
+            doc.metadata.update(repository=repo_key(self.repo_url), revision=revision)
         return docs

@@ -23,7 +23,7 @@ import {
   saveSessionMessages, 
   createNewSession 
 } from '@/lib/chatSessionStorage';
-import { getApiUrl, readApiResponse } from '@/lib/api';
+import { getApiUrl, readAnswerStream } from '@/lib/api';
 
 interface ChatInterfaceProps {
   activeRepo: string;
@@ -44,6 +44,10 @@ export default function ChatInterface({
 }: ChatInterfaceProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
+  const [mode, setMode] = useState('balanced');
+  const [progress, setProgress] = useState('');
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), [activeRepo, currentSessionId]);
   const [isLoading, setIsLoading] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(currentSessionId || null);
   const [sessionTitle, setSessionTitle] = useState<string>('');
@@ -121,6 +125,9 @@ export default function ChatInterface({
     const messagesWithUser = [...messages, userMessage];
     setMessages(messagesWithUser);
     setInput('');
+    const controller = new AbortController();
+    pending.current = controller;
+    setProgress('Connecting…');
     setIsLoading(true);
 
     // Save immediately so state is preserved even if user navigates or reloads
@@ -134,10 +141,12 @@ export default function ChatInterface({
     }));
 
     try {
-      const res = await fetch(getApiUrl('/ask'), {
+      const res = await fetch(getApiUrl('/ask/stream'), {
+        signal: controller.signal,
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ 
+          mode,
           question: userMessage.content, 
           repo_url: activeRepo,
           session_id: sessionId,
@@ -145,14 +154,22 @@ export default function ChatInterface({
         }),
       });
 
-      const data = await readApiResponse(res);
+      const draftId = userMessage.id + '-draft';
+      const data = await readAnswerStream(res, (text, status) => {
+        if (controller.signal.aborted) return;
+        setProgress(status);
+        if (text) setMessages([...messagesWithUser, { id: draftId, role: 'agent', content: text }]);
+      });
+      if (controller.signal.aborted) return;
 
       const agentMessage: ChatMessage = {
         id: (Date.now() + 1).toString(),
         role: 'agent',
         content: data.answer,
         citations: data.citations || [],
-        confidence: data.confidence,
+        confidence: data.confidence ?? undefined,
+        review: (data.cached ? 'Cached · ' : '') + (data.verified === true
+          ? 'Checked against sources' : data.verified === false ? 'Unverified' : 'Fast · unchecked'),
       };
 
       const messagesWithAgent = [...messagesWithUser, agentMessage];
@@ -168,6 +185,7 @@ export default function ChatInterface({
         setSessionTitle(updatedCurrent.title);
       }
     } catch (error: any) {
+      if (controller.signal.aborted) return;
       const errorMessage: ChatMessage = {
         id: (Date.now() + 1).toString(),
         role: 'agent',
@@ -300,13 +318,14 @@ export default function ChatInterface({
                           </div>
                           <div className="citation-chips">
                             {msg.citations.map((c, i) => (
-                              <div key={i} className="citation-link" title={`Source: ${c.source}`}>
+                              <a key={i} href={/^https?:\/\//i.test(c.url) ? c.url : undefined}
+                                target="_blank" rel="noopener noreferrer" className="citation-link" title={`Source: ${c.source}`}>
                                 {getSourceIcon(c.type)}
                                 <span className="citation-source-name">{c.source}</span>
                                 {c.lines ? (
                                   <span className="citation-lines">L{c.lines}</span>
                                 ) : null}
-                              </div>
+                              </a>
                             ))}
                           </div>
                         </div>
@@ -314,6 +333,7 @@ export default function ChatInterface({
 
                       {msg.role === 'agent' && (
                         <div className="confidence-wrapper">
+                          {msg.review && <small>{msg.review}</small>}
                           {renderConfidence(msg.confidence)}
                         </div>
                       )}
@@ -338,7 +358,7 @@ export default function ChatInterface({
                   <span className="dot" />
                 </div>
                 <span className="typing-text">
-                  Analyzing architecture, retrieving code chunks & synthesizing answer...
+                  {progress}
                 </span>
               </div>
             </div>
@@ -350,6 +370,13 @@ export default function ChatInterface({
 
       {/* Input area */}
       <div className="chat-input-area">
+        <div className="answer-modes" role="group" aria-label="Answer mode">
+          {['fast', 'balanced', 'deep'].map((option) => (
+            <button type="button" key={option} disabled={isLoading} aria-pressed={mode === option}
+              onClick={() => setMode(option)}>{option}</button>
+          ))}
+          <small>{mode === 'fast' ? 'Short · unchecked' : mode === 'deep' ? 'Detailed · checked' : 'Concise · checked'}</small>
+        </div>
         <form onSubmit={handleSubmit} className="input-form">
           <input
             type="text"
