@@ -43,3 +43,15 @@ For a private server, run `ssh -L 3000:127.0.0.1:3000 user@server` on your compu
 - For startup failures run `docker compose logs --tail 80 backend frontend`.
 - After changing .env run `docker compose up -d --build`. Frontend routes are set at build time. Outside Docker, set BACKEND_URL to the internal FastAPI address before building if it differs from http://127.0.0.1:8000.
 - Run `docker compose down` to stop both services. The index stays in backend/chroma_db on the host.
+
+## Developer checks
+
+With Node 24, run `node --test frontend/test-api.mjs` from the repository root with NEXT_PUBLIC_API_URL unset. For backend tests, use Python 3.12 in a virtual environment.
+
+```sh
+cd backend
+python -m pip install -r requirements-api.txt pytest pytest-asyncio
+USE_CHROMA_MINILM=1 python -m pytest -q
+```
+
+The container build uses the Next.js standalone server and packages the FastAPI runtime separately. Evaluation and event pipeline dependencies remain in backend/requirements.txt. For a network with a private certificate authority, both Dockerfiles accept an optional BuildKit secret named ca containing the trusted PEM bundle for package downloads.
