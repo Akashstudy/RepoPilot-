@@ -55,3 +55,13 @@ def test_ask_accepts_history_field():
     # Note: validation succeeds before invoking mocked agent or erroring on non-existent repo
     # If the URL is valid format, it proceeds to invoke
     assert "history" in payload
+
+
+@pytest.mark.parametrize("endpoint", ["/ask", "/ask/stream"])
+def test_rejects_blank_question(endpoint):
+    response = client.post(endpoint, json={
+        "question": "  \t\n",
+        "repo_url": "https://github.com/Akashstudy/RepoPilot-",
+    })
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "question"]
