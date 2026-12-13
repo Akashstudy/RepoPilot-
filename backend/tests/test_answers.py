@@ -55,9 +55,11 @@ def test_cache_scope(setup):
 def test_rejected_draft_is_not_cached(setup):
     _, model, check = setup
     check.return_value = {"is_grounded": False}
+    model.return_value.stream.return_value = [SimpleNamespace(content="See config.py\nCONFIDENCE: 1")]
     for _ in range(2):
         data = client.post("/ask", json={**payload, "mode": "balanced"}).json()
         assert not data["verified"] and "See config.py" not in data["answer"]
+        assert data["confidence"] is None
     assert model.call_count == 2
 
 
@@ -74,3 +76,27 @@ def test_repo_key_and_sources():
 def test_validation():
     assert client.post("/ask", json={**payload, "mode": "invalid"}).status_code == 422
     assert client.post("/ask", json={**payload, "question": " "}).status_code == 422
+
+
+@pytest.mark.parametrize("mode", ["fast", "balanced", "deep"])
+def test_confidence_stream_and_cache(setup, mode):
+    _, model, _ = setup
+    model.return_value.stream.return_value = [
+        SimpleNamespace(content=s) for s in ["See config.py\nCON", "FIDENCE:", " 0.", "87\n"]
+    ]
+    request = {**payload, "mode": mode}
+    stream = client.post("/ask/stream", json=request).text
+    assert '"confidence": 0.87' in stream
+    assert "FIDENCE" not in stream and "CON" not in stream
+    data = client.post("/ask", json=request).json()
+    assert data["answer"] == "See config.py"
+    assert data["cached"] and data["confidence"] == .87
+
+
+@pytest.mark.parametrize("score, expected", [("0", 0), ("1", 1), ("1.1", None), ("NaN", None)])
+def test_confidence_range(setup, score, expected):
+    _, model, _ = setup
+    model.return_value.stream.return_value = [SimpleNamespace(content=f"Answer\nCONFIDENCE: {score}")]
+    response = client.post("/ask", json={**payload, "mode": "fast"}).json()
+    assert response["confidence"] == expected
+    assert response["answer"] == "Answer"

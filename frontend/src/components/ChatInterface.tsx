@@ -219,7 +219,9 @@ export default function ChatInterface({
   };
 
   const renderConfidence = (score?: number) => {
-    if (score === undefined) return null;
+    if (typeof score !== 'number' || !Number.isFinite(score) || score < 0 || score > 1) {
+      return <span className="confidence-badge confidence-unknown">Confidence unavailable</span>;
+    }
     let label = 'Low Confidence';
     let dotClass = 'dot-red';
     let badgeClass = 'confidence-low';
@@ -235,9 +237,10 @@ export default function ChatInterface({
     }
 
     return (
-      <div className={`confidence-badge ${badgeClass}`}>
+      <div className={`confidence-badge ${badgeClass}`}
+        title="The model estimates how well the sources support this answer. This percentage is not a measured accuracy rate.">
         <span className={`confidence-dot ${dotClass}`} />
-        <span>{label} ({Math.round(score * 100)}%)</span>
+        <span>Model estimate · {label} ({Math.round(score * 100)}%)</span>
       </div>
     );
   };
@@ -308,7 +311,7 @@ export default function ChatInterface({
                     <ReactMarkdown>{msg.content}</ReactMarkdown>
                   </div>
 
-                  {((msg.citations && msg.citations.length > 0) || (msg.role === 'agent' && msg.confidence !== undefined)) && (
+                  {((msg.citations && msg.citations.length > 0) || (msg.role === 'agent' && (msg.review || msg.confidence !== undefined))) && (
                     <div className="bubble-meta-footer">
                       {msg.citations && msg.citations.length > 0 && (
                         <div className="citations-group">
