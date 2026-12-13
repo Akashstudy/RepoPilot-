@@ -75,7 +75,7 @@ app.add_middleware(
 
 # ── Request / Response Models ────────────────────────────
 class AskRequest(BaseModel):
-    question: str = Field(..., min_length=1, description="The question to ask")
+    question: str = Field(..., min_length=1, pattern=r"\S", description="The question to ask")
     repo_url: str = Field(..., description="The repository URL to query against")
     session_id: Optional[str] = Field(
         default=None, description="Session ID (auto-generated if not provided)"
