@@ -26,8 +26,8 @@ from app.agent.llm import provider, model_name, configuration_error
 from app.agent.answers import events
 from app.agent.graph import get_agent
 from app.agent.state import GraphState
-from app.ingest.embedder import ingest_git_repo, get_vector_store_stats
-from app.ingest.loader import validate_git_repo_url
+from app.ingest.embedder import ingest_git_repo, get_vector_store, get_vector_store_stats
+from app.ingest.loader import RepositoryCloneError, repo_key, validate_git_repo_url
 
 # ── Logging ──────────────────────────────────────────────
 logging.basicConfig(
@@ -107,6 +107,7 @@ class IngestResponse(BaseModel):
     message: str
     repo: str
     chunks_stored: int
+    reused_index: bool = False
 
 
 # ── Endpoints ────────────────────────────────────────────
@@ -174,12 +175,25 @@ async def ingest(request: IngestRequest):
         logger.info(f"Starting deep codebase ingestion for repo URL {validated_url}...")
         
         vector_store = await asyncio.to_thread(ingest_git_repo, validated_url)
-        count = vector_store._collection.count()
+        count = len(vector_store.get(where={"repository": repo_key(validated_url)}, include=[])["ids"])
         return IngestResponse(
             message=f"Successfully analyzed and indexed {validated_url}",
             repo=validated_url,
             chunks_stored=count,
         )
+    except RepositoryCloneError as error:
+        logger.warning("Repository download failed", exc_info=True)
+        saved = await asyncio.to_thread(
+            lambda: get_vector_store().get(where={"repository": repo_key(validated_url)}, include=[])
+        )
+        count = len(saved["ids"])
+        if count:
+            return IngestResponse(message="Repository download failed. Using the saved index.",
+                                  repo=validated_url, chunks_stored=count, reused_index=True)
+        raise HTTPException(status_code=502, detail=(
+            "Could not download this repository. Check that it is public and that GitHub is reachable. "
+            "This repository has no saved index."
+        )) from error
     except HTTPException:
         raise
     except Exception as e:

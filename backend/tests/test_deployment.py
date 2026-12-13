@@ -29,3 +29,26 @@ def test_cpu_embedding_adapter_matches_query_and_document_shapes():
         adapter = ChromaMiniLMEmbeddings()
         assert adapter.embed_query("query") == [0.25, 0.75]
         assert adapter.embed_documents(["document"]) == [[0.25, 0.75]]
+
+
+def test_clone_failure_only_reuses_index_for_requested_repository(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import api
+    from app.ingest.loader import RepositoryCloneError
+
+    def fail_clone(_url):
+        raise RepositoryCloneError("network unavailable")
+
+    def lookup(*, where, include):
+        assert include == []
+        return {"ids": ["saved-chunk"] if where == {"repository": "https://github.com/owner/repo"} else []}
+
+    monkeypatch.setattr(api, "ingest_git_repo", fail_clone)
+    monkeypatch.setattr(api, "get_vector_store", lambda: Mock(get=lookup))
+    client = TestClient(api)
+    saved = client.post("/ingest", json={"repo_url": "https://github.com/Owner/Repo.git"})
+    assert saved.status_code == 200
+    assert saved.json()["reused_index"] and saved.json()["chunks_stored"] == 1
+    missing = client.post("/ingest", json={"repo_url": "https://github.com/Other/Repo.git"})
+    assert missing.status_code == 502
+    assert "no saved index" in missing.json()["detail"]

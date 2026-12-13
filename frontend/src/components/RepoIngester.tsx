@@ -14,7 +14,7 @@ export default function RepoIngester({ onIngestSuccess, activeRepo }: RepoIngest
   const [isIngesting, setIsIngesting] = useState(false);
   const [ingestStatus, setIngestStatus] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
-  const [successInfo, setSuccessInfo] = useState<{ repo: string; chunks: number } | null>(null);
+  const [successInfo, setSuccessInfo] = useState<{ repo: string; chunks: number; reused: boolean } | null>(null);
 
   const handleIngest = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -51,9 +51,10 @@ export default function RepoIngester({ onIngestSuccess, activeRepo }: RepoIngest
       setSuccessInfo({
         repo: data.repo,
         chunks: data.chunks_stored,
+        reused: data.reused_index === true,
       });
 
-      onIngestSuccess(repoUrl.trim());
+      onIngestSuccess(data.repo);
       setRepoUrl('');
     } catch (err: any) {
       setError(err.message || 'An unexpected error occurred during ingestion.');
@@ -103,7 +104,7 @@ export default function RepoIngester({ onIngestSuccess, activeRepo }: RepoIngest
         {successInfo && (
           <div className="success-message">
             <CheckCircle size={14} className="text-success" />
-            <span>Indexed {successInfo.chunks} codebase chunks!</span>
+            <span>{successInfo.reused ? "Download failed. Using the saved index" : "Indexed"} · {successInfo.chunks} chunks</span>
           </div>
         )}
 
