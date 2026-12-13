@@ -224,7 +224,16 @@ def answer_events(request, session_id):
             yield event
     except Exception as error:
         logger.error("Answer failed (%s)", type(error).__name__)
-        yield {"type": "error", "message": "Could not complete the answer. Check the index, provider and quota."}
+        status = getattr(error, "status_code", None)
+        if status in (500, 502, 503, 504):
+            message = f"The model service is temporarily unavailable (HTTP {status}). Try again shortly."
+        elif status == 429:
+            message = "The model provider reached a rate or quota limit. Wait before retrying."
+        elif status in (401, 403):
+            message = "The provider denied access. Check your backend API key and model permissions."
+        else:
+            message = "The answer was interrupted. Try again or check the backend logs."
+        yield {"type": "error", "message": message}
 
 
 @app.post("/ask", response_model=AskResponse)

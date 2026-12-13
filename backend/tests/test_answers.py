@@ -100,3 +100,26 @@ def test_confidence_range(setup, score, expected):
     response = client.post("/ask", json={**payload, "mode": "fast"}).json()
     assert response["confidence"] == expected
     assert response["answer"] == "Answer"
+
+
+def test_failed_check_preserves_only_a_labeled_uncached_draft(setup):
+    _, model, check = setup
+    check.side_effect = RuntimeError("verification unavailable")
+    for _ in range(2):
+        result = client.post("/ask", json={**payload, "mode": "balanced"}).json()
+        assert result["answer"].startswith("**Unverified draft.")
+        assert "See config.py" in result["answer"]
+        assert result["citations"] and not result["verified"]
+        assert result["confidence"] is None and not result["cached"]
+    assert model.call_count == 2
+
+
+def test_gateway_error_does_not_blame_index(setup):
+    _, model, _ = setup
+    error = RuntimeError("private provider details")
+    error.status_code = 502
+    model.return_value.stream.side_effect = error
+    response = client.post("/ask/stream", json={**payload, "mode": "fast"})
+    assert "HTTP 502" in response.text
+    assert "private provider details" not in response.text
+    assert "Check the index" not in response.text

@@ -1,0 +1,16 @@
+RepoPilot for Windows
+
+1. Install Docker Desktop for Windows from https://www.docker.com/products/docker-desktop/
+   Start Docker Desktop in Linux container mode and wait until the engine is running.
+2. Extract the entire ZIP into a private folder, outside shared or synced folders.
+3. Double-click Start-RepoPilot.cmd. Enter your replacement Gemini key at the hidden prompt.
+   The launcher stores it in .env in this folder. Docker also receives the key.
+   Never share .env or upload the extracted folder. To change keys, edit .env and restart.
+4. Wait for http://localhost:3000/ to open. The first build downloads dependencies.
+5. Paste https://github.com/Akashstudy/RepoPilot- into the repository field and click
+   Analyze & Index Codebase. Wait for indexing to finish before asking a question.
+   The cloud preview index and chat history are separate from your laptop.
+6. Use Balanced to check answers. Gemini receives your questions and retrieved excerpts.
+
+To stop both services, double-click Stop-RepoPilot.cmd. Your index remains in backend/chroma_db.
+Run Start-RepoPilot.cmd to reopen. Port 3000 must be free. Internet access is required.

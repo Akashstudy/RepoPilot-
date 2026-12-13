@@ -45,7 +45,7 @@ def get_chat_llm(temperature=0.0, model=None, *, lightweight=False):
         temperature=temperature,
         base_url=settings.local_chat_url if local else "https://generativelanguage.googleapis.com/v1beta/openai/",
         api_key="local" if local else settings.gemini_api_key,
-        timeout=100, max_retries=0, max_tokens=400 if local else None,
+        timeout=100, max_retries=0 if local else 1, max_tokens=400 if local else None,
     )
     if not local and settings.enable_groq_fallback and settings.groq_api_key.strip():
         return client.with_fallbacks(

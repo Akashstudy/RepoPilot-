@@ -2,6 +2,7 @@
 import hashlib
 import json
 import math
+import logging
 import re
 import time
 from collections import Counter, OrderedDict
@@ -135,7 +136,15 @@ def events(request):
     verified = None
     if mode != "fast":
         yield {"type": "status", "message": "Checking claims against the code…"}
-        verified = check_hallucination({"documents": docs, "generation": answer})["is_grounded"]
+        try:
+            verified = check_hallucination({"documents": docs, "generation": answer})["is_grounded"]
+        except Exception as error:
+            logging.getLogger(__name__).warning("Verification unavailable (%s)", type(error).__name__)
+            yield {"type": "done", "confidence": None, "citations": citations,
+                   "answer": "**Unverified draft.** The source check could not finish. "
+                             "Check the cited files before relying on this answer.\n\n" + answer,
+                   "verified": False, "cached": False}
+            return
         if not verified:
             confidence = None
             answer = "I couldn’t verify the draft against the indexed code. Try naming a specific file or function."

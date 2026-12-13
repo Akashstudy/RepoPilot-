@@ -189,7 +189,7 @@ export default function ChatInterface({
       const errorMessage: ChatMessage = {
         id: (Date.now() + 1).toString(),
         role: 'agent',
-        content: `**Error communicating with agent**: ${error.message}\n\n*Please ensure the backend server is running and the repository has been indexed.*`,
+        content: `**Error communicating with agent**: ${error.message}`,
       };
       const messagesWithError = [...messagesWithUser, errorMessage];
       setMessages(messagesWithError);
