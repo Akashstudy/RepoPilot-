@@ -45,7 +45,7 @@ def test_clone_failure_only_reuses_index_for_requested_repository(monkeypatch):
 
     monkeypatch.setattr(api, "ingest_git_repo", fail_clone)
     monkeypatch.setattr(api, "get_vector_store", lambda: Mock(get=lookup))
-    client = TestClient(api)
+    client = TestClient(api.app)
     saved = client.post("/ingest", json={"repo_url": "https://github.com/Owner/Repo.git"})
     assert saved.status_code == 200
     assert saved.json()["reused_index"] and saved.json()["chunks_stored"] == 1
