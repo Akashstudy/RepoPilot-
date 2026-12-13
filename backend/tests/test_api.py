@@ -16,8 +16,9 @@ def test_health_endpoint():
     assert response.json() == {"status": "healthy"}
 
 
-def test_api_status_endpoint():
+def test_api_status_endpoint(monkeypatch):
     """Verify live diagnostics endpoint returns structured health metadata."""
+    monkeypatch.setattr("app.config.settings.llm_provider", "groq")
     response = client.get("/api/status")
     assert response.status_code == 200
     data = response.json()

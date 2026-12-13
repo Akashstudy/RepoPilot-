@@ -2,12 +2,12 @@ import os
 import certifi
 from pydantic_settings import BaseSettings
 from pydantic import Field
-from typing import Optional
+from typing import Literal, Optional
 
 # Ensure valid CA bundle is available globally across all HTTP/SSL operations
-os.environ["SSL_CERT_FILE"] = certifi.where()
-os.environ["REQUESTS_CA_BUNDLE"] = certifi.where()
-os.environ["CURL_CA_BUNDLE"] = certifi.where()
+os.environ.setdefault("SSL_CERT_FILE", certifi.where())
+os.environ.setdefault("REQUESTS_CA_BUNDLE", certifi.where())
+os.environ.setdefault("CURL_CA_BUNDLE", certifi.where())
 
 
 class Settings(BaseSettings):
@@ -15,6 +15,13 @@ class Settings(BaseSettings):
     """Central configuration for the RepoPilot agent core."""
 
     # ── LLM ──────────────────────────────────────────────
+    llm_provider: Literal["auto", "gemini", "groq", "local"] = "auto"
+    gemini_api_key: str = Field(default="", repr=False)
+    gemini_model: str = "gemini-3.8-flash"
+    gemini_fast_model: str = "gemini-3.5-flash-lite"
+    enable_groq_fallback: bool = False
+    local_chat_model: str = "Qwen2.5-Coder-0.5B-Instruct"
+    local_chat_url: str = "http://127.0.0.1:8111/v1"
     groq_api_key: str = Field(default="", description="Groq API key for LLM calls")
     llm_model: str = Field(
         default="llama-3.3-70b-versatile",

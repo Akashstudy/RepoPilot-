@@ -42,7 +42,7 @@ def route_question(state: GraphState) -> dict:
         last_turn = chat_history[-1]
         history_context = f"Previous context: [{last_turn.get('role', 'agent')}]: {last_turn.get('content', '')[:200]}\n"
 
-    llm = get_chat_llm(temperature=0.0)
+    llm = get_chat_llm(temperature=0.0, lightweight=True)
 
     prompt = ChatPromptTemplate.from_messages(
         [

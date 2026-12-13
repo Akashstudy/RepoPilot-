@@ -1,45 +1,55 @@
-"""
-Centralized LLM client factory with robust SSL certificate verification and connection error recovery.
-"""
-
-import os
-import ssl
-import certifi
-import httpx
-import logging
+"""Select a provider on the server. Never send prompts to a backup by default."""
 from langchain_groq import ChatGroq
+from langchain_openai import ChatOpenAI
+from openai import APIConnectionError, InternalServerError, RateLimitError
+
 from app.config import settings
 
-logger = logging.getLogger(__name__)
 
-# Configure environment variables to ensure libraries use valid CA certificates
-os.environ["SSL_CERT_FILE"] = certifi.where()
-os.environ["REQUESTS_CA_BUNDLE"] = certifi.where()
-os.environ["CURL_CA_BUNDLE"] = certifi.where()
-
-
-def get_http_client() -> httpx.Client:
-    """
-    Create a resilient httpx client configured with certifi certificates,
-    falling back gracefully if SSL chain inspection fails.
-    """
-    try:
-        ssl_context = ssl.create_default_context(cafile=certifi.where())
-        return httpx.Client(verify=ssl_context, timeout=60.0)
-    except Exception as e:
-        logger.warning(f"Could not initialize httpx client with certifi: {e}, using fallback client")
-        return httpx.Client(verify=False, timeout=60.0)
+def provider():
+    if settings.llm_provider == "auto":
+        return "gemini" if settings.gemini_api_key.strip() else "groq"
+    return settings.llm_provider
 
 
-def get_chat_llm(temperature: float = 0.0, model: str | None = None) -> ChatGroq:
-    """
-    Get a ChatGroq instance with resilient transport and SSL handling.
-    """
-    http_client = get_http_client()
-    return ChatGroq(
-        model=model or settings.llm_model,
+def model_name(lightweight=False):
+    if provider() == "local":
+        return settings.local_chat_model
+    if provider() == "gemini":
+        return settings.gemini_fast_model if lightweight else settings.gemini_model
+    return settings.llm_model
+
+
+def configuration_error():
+    if provider() == "gemini" and not settings.gemini_api_key.strip():
+        return "Set GEMINI_API_KEY on the backend."
+    if provider() == "groq" and not settings.groq_api_key.strip():
+        return "Set GROQ_API_KEY or select Gemini and configure GEMINI_API_KEY."
+    return None
+
+
+def groq_client(temperature, model=None):
+    return ChatGroq(model=model or settings.llm_model, temperature=temperature,
+                    api_key=settings.groq_api_key, timeout=60, max_retries=1)
+
+
+def get_chat_llm(temperature=0.0, model=None, *, lightweight=False):
+    error = configuration_error()
+    if error:
+        raise ValueError(error)
+    if provider() == "groq":
+        return groq_client(temperature, model)
+    local = provider() == "local"
+    client = ChatOpenAI(
+        model=model or model_name(lightweight),
         temperature=temperature,
-        api_key=settings.groq_api_key,
-        http_client=http_client,
-        max_retries=3,
+        base_url=settings.local_chat_url if local else "https://generativelanguage.googleapis.com/v1beta/openai/",
+        api_key="local" if local else settings.gemini_api_key,
+        timeout=100, max_retries=0, max_tokens=400 if local else None,
     )
+    if not local and settings.enable_groq_fallback and settings.groq_api_key.strip():
+        return client.with_fallbacks(
+            [groq_client(temperature)],
+            exceptions_to_handle=(APIConnectionError, RateLimitError, InternalServerError),
+        )
+    return client

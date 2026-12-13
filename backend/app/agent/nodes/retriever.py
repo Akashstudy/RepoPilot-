@@ -70,7 +70,7 @@ def retrieve(state: GraphState) -> dict:
                 search_type="similarity",
                 search_kwargs={
                     "k": 2,
-                    "filter": {"repo": repo_name, "type": "architecture"},
+                    "filter": {"$and": [{"repo": repo_name}, {"type": "architecture"}]},
                 },
             )
             arch_docs = arch_retriever.invoke(f"{repo_name} architecture directory structure overview")

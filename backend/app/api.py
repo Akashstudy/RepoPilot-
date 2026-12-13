@@ -3,7 +3,7 @@ FastAPI server — the HTTP interface to the RepoPilot agent.
 
 Endpoints:
   GET  /health       — Basic health check
-  GET  /api/status   — Live connection & API key verification for Groq, Embeddings, Chroma, and Tavily
+  GET  /api/status   — Local configuration and vector store status
   POST /ask          — Ask a question about the repository (JSON response)
   POST /ask/stream   — Ask a question with Server-Sent Events (SSE streaming)
   POST /ingest       — Ingest a GitHub repository into the vector store
@@ -14,8 +14,6 @@ import logging
 import uuid
 import asyncio
 import json
-import os
-import certifi
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -23,13 +21,8 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from typing import Optional, Dict, Any, List
 
-# Ensure certifi CA bundle is used globally
-os.environ["SSL_CERT_FILE"] = certifi.where()
-os.environ["REQUESTS_CA_BUNDLE"] = certifi.where()
-os.environ["CURL_CA_BUNDLE"] = certifi.where()
-
 from app.config import settings
-from app.agent.llm import get_chat_llm
+from app.agent.llm import provider, model_name, configuration_error
 from app.agent.graph import get_agent
 from app.agent.state import GraphState
 from app.ingest.embedder import ingest_git_repo, get_vector_store_stats
@@ -48,7 +41,7 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     """Startup / shutdown lifecycle."""
     logger.info("RepoPilot backend starting up...")
-    logger.info(f"LLM model: {settings.llm_model}")
+    logger.info(f"LLM model: {model_name()}")
     logger.info(f"Embedding provider: {settings.embedding_provider}")
     yield
     logger.info("RepoPilot backend shutting down...")
@@ -121,32 +114,10 @@ async def health():
 
 @app.get("/api/status")
 async def api_status():
-    """
-    Live verification of all API keys and core subsystem components:
-    - Groq LLM API connectivity & latency
-    - Vector store stats (Chroma DB collection & chunks)
-    - Embeddings model status
-    - Tavily search configuration
-    """
+    """Read configuration and vector storage without using AI quota."""
     start_time = time.time()
-    groq_ok = False
-    groq_latency = 0.0
-    groq_error = None
-
-    # 1. Test Groq LLM Connectivity
-    if settings.groq_api_key:
-        try:
-            t0 = time.time()
-            llm = get_chat_llm(temperature=0.0)
-            # Lightweight invocation to verify the API key
-            res = await asyncio.to_thread(llm.invoke, "hi")
-            groq_latency = round((time.time() - t0) * 1000, 1)
-            groq_ok = bool(res and res.content)
-        except Exception as e:
-            logger.warning(f"Groq API verification failed: {e}")
-            groq_error = str(e)
-    else:
-        groq_error = "Groq API key not configured in .env"
+    error = configuration_error()
+    label = {"gemini": "Gemini", "groq": "Groq", "local": "Local"}[provider()]
 
     # 2. Test Chroma Vector Store
     vector_stats = get_vector_store_stats()
@@ -165,19 +136,18 @@ async def api_status():
     }
 
     total_latency = round((time.time() - start_time) * 1000, 1)
-    is_connected = groq_ok and (vector_stats.get("status") == "ready")
+    is_connected = vector_stats.get("status") == "ready"
 
     return {
         "connected": is_connected,
-        "status": "connected" if is_connected else "degraded" if groq_ok else "error",
+        "status": "error" if not is_connected else "degraded" if error else "connected",
         "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "total_latency_ms": total_latency,
         "llm": {
-            "provider": "Groq",
-            "model": settings.llm_model,
-            "connected": groq_ok,
-            "latency_ms": groq_latency,
-            "error": groq_error,
+            "provider": label,
+            "model": model_name(),
+            "configured": error is None,
+            "error": error,
         },
         "vector_store": vector_stats,
         "embeddings": embedding_status,
@@ -223,6 +193,8 @@ async def ask(request: AskRequest):
     except ValueError as val_err:
         raise HTTPException(status_code=400, detail=str(val_err))
 
+    if error := configuration_error():
+        raise HTTPException(status_code=503, detail=error)
     session_id = request.session_id or str(uuid.uuid4())
 
     initial_state: GraphState = {
@@ -264,7 +236,7 @@ async def ask(request: AskRequest):
     except Exception as e:
         logger.error(f"Agent invocation failed: {e}", exc_info=True)
         raise HTTPException(
-            status_code=500, detail=f"Agent error: {str(e)}"
+            status_code=500, detail="Model request failed. Check the selected provider, key and quota."
         )
 
 
@@ -278,6 +250,8 @@ async def ask_stream(request: AskRequest):
     except ValueError as val_err:
         raise HTTPException(status_code=400, detail=str(val_err))
 
+    if error := configuration_error():
+        raise HTTPException(status_code=503, detail=error)
     session_id = request.session_id or str(uuid.uuid4())
 
     initial_state: GraphState = {
@@ -319,7 +293,7 @@ async def ask_stream(request: AskRequest):
             yield f"data: {json.dumps({'type': 'done', 'session_id': session_id})}\n\n"
 
         except Exception as e:
-            error_data = json.dumps({"type": "error", "message": str(e)})
+            error_data = json.dumps({"type": "error", "message": "Model request failed. Check provider configuration."})
             yield f"data: {error_data}\n\n"
 
     return StreamingResponse(

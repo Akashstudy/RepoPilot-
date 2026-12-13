@@ -7,7 +7,7 @@ This setup runs on a laptop or a private Linux server. Only the frontend listens
 Install Git and Docker with Compose v2. In a terminal run
 
 ```sh
-git clone -b deploy/backend-connection https://github.com/Akashstudy/RepoPilot-.git
+git clone -b feat/gemini https://github.com/Akashstudy/RepoPilot-.git
 cd RepoPilot-
 cp .env.example .env
 ```
@@ -16,7 +16,11 @@ Skip the copy if you already have a working .env file.
 
 ## 2. Configure the backend
 
-Edit the root .env file locally. Use a [Groq API key](https://console.groq.com/keys) for chat. Add a [Tavily key](https://app.tavily.com/) for the optional web search fallback or leave TAVILY_API_KEY empty. Questions and retrieved snippets may be sent to Groq. Web searches send the query to Tavily.
+Set GEMINI_API_KEY in the root .env file using [Google AI Studio](https://aistudio.google.com/apikey). Confirm the project is on the free tier and check its model quotas. GEMINI_MODEL handles answers and verification. GEMINI_FAST_MODEL handles routing and grading. Change these IDs if needed for your project.
+
+LLM_PROVIDER=auto prefers Gemini when configured and otherwise uses GROQ_API_KEY from [Groq](https://console.groq.com/keys). You can explicitly choose gemini or groq. Questions and retrieved code go to your selected provider. ENABLE_GROQ_FALLBACK=true also allows sending them to Groq after Gemini connection failures, rate limits or server errors if both keys are set. Leave this off to limit access to one provider. TAVILY_API_KEY optionally enables web search and sends queries to Tavily.
+
+For local inference, set LLM_PROVIDER=local, LOCAL_CHAT_MODEL and LOCAL_CHAT_URL to match a running OpenAI-compatible server accessible from the backend. The default URL is http://127.0.0.1:8111/v1 inside the backend's own network namespace.
 
 Keep EMBEDDING_PROVIDER=local and CHROMA_PERSIST_DIR=./chroma_db. Docker uses Chroma's CPU version of all-MiniLM-L6-v2. It downloads the model on first use. Leave NEXT_PUBLIC_API_URL unset so the browser uses /backend. Never put keys in NEXT_PUBLIC variables or Git.
 
@@ -30,7 +34,7 @@ curl -fsS http://127.0.0.1:3000/backend/health
 curl -fsS http://127.0.0.1:3000/backend/api/status
 ```
 
-Health checks whether FastAPI is running. Status checks the vector database and makes a small Groq request if a key is set. A healthy backend can still report a missing or invalid key.
+Health checks whether FastAPI is running. Status checks the vector database and model configuration without consuming model quota. Ask a question to verify authentication and quota.
 
 ## 4. Try a repository
 

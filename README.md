@@ -23,7 +23,7 @@
 ## 🌟 Key Highlights & Engineering Innovations
 
 - 🧠 **Cyclic State Machine (LangGraph)**: Multi-node agentic workflow featuring query classification, batch document grading, dynamic web search fallbacks, and automated hallucination self-correction loops.
-- ⚡ **Ultra-Fast LLM Inference (~300ms)**: Integrated with Groq's LPU engine running `llama-3.3-70b-versatile` for near-instant technical synthesis.
+- **Configurable chat models** — Use Gemini, Groq or a local OpenAI-compatible server. See [deployment instructions](DEPLOY.md) for provider selection and optional fallback.
 - 🔍 **Code-Aware Hierarchical Ingestion**: Clones Git repositories, profiles full tree hierarchies (`_REPO_ARCHITECTURE.md`), and splits code along structural boundaries (Python, TypeScript, Markdown, configs) with rich source and line metadata.
 - 🛡️ **Grounded Hallucination Guardrails**: Evaluates generated answers against source vectors; automatically re-prompts if any claims lack supporting context.
 - 📊 **Real-Time System Diagnostics**: Live health status monitoring for API keys, vector store chunk counts, and model latencies with a pulsing UI indicator.
@@ -104,7 +104,7 @@ cd RepoPilot-
 
 # 2. Configure environment
 cp .env.example .env
-# Edit .env with your GROQ_API_KEY and TAVILY_API_KEY
+# Set GEMINI_API_KEY or GROQ_API_KEY in .env. TAVILY_API_KEY is optional.
 
 # 3. Launch full stack
 docker compose up --build
@@ -150,7 +150,7 @@ pytest -v
 | Endpoint | Method | Description |
 | :--- | :---: | :--- |
 | `/health` | `GET` | Basic backend health check |
-| `/api/status` | `GET` | Live latency & connectivity diagnostic for Groq, Chroma, and Tavily |
+| `/api/status` | `GET` | Model configuration and vector store health |
 | `/ask` | `POST` | Execute agentic workflow and return structured answer with citations |
 | `/ask/stream` | `POST` | Real-time Server-Sent Events (SSE) token and step streaming |
 | `/ingest` | `POST` | Clone, profile, chunk, and index a GitHub repository URL into ChromaDB |
