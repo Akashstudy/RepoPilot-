@@ -8,11 +8,25 @@ from typing import List, Optional, Dict, Any
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 from langchain_chroma import Chroma
-from sentence_transformers import SentenceTransformer
 
 from app.config import settings
 
 logger = logging.getLogger(__name__)
+
+
+class ChromaMiniLMEmbeddings(Embeddings):
+    """Use Chroma's CPU MiniLM runtime in the smaller Docker image."""
+
+    def __init__(self):
+        from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
+
+        self.model = DefaultEmbeddingFunction()
+
+    def embed_documents(self, texts: List[str]) -> List[List[float]]:
+        return [vector.tolist() for vector in self.model(texts)]
+
+    def embed_query(self, text: str) -> List[float]:
+        return self.embed_documents([text])[0]
 
 
 class LocalSentenceTransformerEmbeddings(Embeddings):
@@ -22,6 +36,8 @@ class LocalSentenceTransformerEmbeddings(Embeddings):
     """
 
     def __init__(self, model_name: str = "all-MiniLM-L6-v2", device: str = "cpu"):
+        from sentence_transformers import SentenceTransformer
+
         self.model_name = model_name
         self.device = device
         self.model = SentenceTransformer(model_name, device=device)
@@ -54,6 +70,10 @@ def get_embedding_function():
             model="text-embedding-3-small",
             openai_api_key=settings.openai_api_key,
         )
+    elif os.getenv("USE_CHROMA_MINILM") == "1":
+        if settings.local_embedding_model != "all-MiniLM-L6-v2":
+            raise ValueError("Docker MiniLM requires all-MiniLM-L6-v2")
+        _embedding_instance = ChromaMiniLMEmbeddings()
     else:
         # Direct local sentence-transformers (free, offline, no API key required)
         _embedding_instance = LocalSentenceTransformerEmbeddings(

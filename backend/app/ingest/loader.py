@@ -279,6 +279,8 @@ class GitRepoLoader:
 
                         ext = os.path.splitext(file)[1].lower()
                         file_path = os.path.join(root, file)
+                        if os.path.islink(file_path):
+                            continue
                         rel_path = os.path.relpath(file_path, temp_dir)
                         lower_name = file.lower()
 

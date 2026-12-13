@@ -95,6 +95,8 @@ RepoPilot/
 
 ### Option A: One-Click Docker Compose (Recommended)
 
+See the [step-by-step deployment guide](DEPLOY.md) for API keys, health checks and private server access.
+
 ```bash
 # 1. Clone repository
 git clone https://github.com/Akashstudy/RepoPilot-.git

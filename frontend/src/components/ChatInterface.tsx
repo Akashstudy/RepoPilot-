@@ -23,7 +23,7 @@ import {
   saveSessionMessages, 
   createNewSession 
 } from '@/lib/chatSessionStorage';
-import { getApiUrl } from '@/lib/api';
+import { getApiUrl, readApiResponse } from '@/lib/api';
 
 interface ChatInterfaceProps {
   activeRepo: string;
@@ -145,11 +145,7 @@ export default function ChatInterface({
         }),
       });
 
-      const data = await res.json();
-
-      if (!res.ok) {
-        throw new Error(data.detail || 'Failed to retrieve codebase answer');
-      }
+      const data = await readApiResponse(res);
 
       const agentMessage: ChatMessage = {
         id: (Date.now() + 1).toString(),

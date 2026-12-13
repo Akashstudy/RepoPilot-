@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { Database, GitBranch, CheckCircle, AlertCircle, RefreshCw } from 'lucide-react';
-import { getApiUrl } from '@/lib/api';
+import { getApiUrl, readApiResponse } from '@/lib/api';
 
 interface RepoIngesterProps {
   onIngestSuccess: (repoUrl: string) => void;
@@ -46,11 +46,7 @@ export default function RepoIngester({ onIngestSuccess, activeRepo }: RepoIngest
       clearTimeout(statusTimer);
       clearTimeout(statusTimer2);
 
-      const data = await res.json();
-
-      if (!res.ok) {
-        throw new Error(data.detail || 'Ingestion failed');
-      }
+      const data = await readApiResponse(res);
 
       setSuccessInfo({
         repo: data.repo,
