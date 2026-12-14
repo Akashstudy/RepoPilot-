@@ -16,16 +16,17 @@ import {
 } from 'lucide-react';
 import { getApiUrl } from '@/lib/api';
 
+const showProviderDetails = process.env.NEXT_PUBLIC_DEMO_MODE !== "1";
+
 interface ApiStatusData {
   connected: boolean;
   status: 'connected' | 'degraded' | 'error';
   checked_at: string;
   total_latency_ms: number;
   llm: {
-    provider: string;
-    model: string;
-    connected: boolean;
-    latency_ms: number;
+    provider?: string;
+    model?: string;
+    configured: boolean;
     error?: string | null;
   };
   vector_store: {
@@ -92,10 +93,9 @@ export default function ApiStatusModal({ className = '' }: ApiStatusModalProps) 
         checked_at: new Date().toISOString(),
         total_latency_ms: 0,
         llm: {
-          provider: 'Groq',
-          model: 'llama-3.3-70b-versatile',
-          connected: false,
-          latency_ms: 0,
+          provider: 'Unavailable',
+          model: 'Unavailable',
+          configured: false,
           error: `Could not connect to backend server at ${getApiUrl('/api/status')}`,
         },
         vector_store: { collection_name: 'repo_docs', total_chunks: 0, status: 'unavailable' },
@@ -109,8 +109,7 @@ export default function ApiStatusModal({ className = '' }: ApiStatusModalProps) 
 
   useEffect(() => {
     checkStatus();
-    const interval = setInterval(checkStatus, 30000);
-    return () => clearInterval(interval);
+
   }, []);
 
   const isConnected = statusData?.connected ?? false;
@@ -138,9 +137,7 @@ export default function ApiStatusModal({ className = '' }: ApiStatusModalProps) 
             : 'API Offline'}
         </span>
 
-        {isConnected && statusData?.llm?.latency_ms ? (
-          <span className="api-latency-pill">{statusData.llm.latency_ms}ms</span>
-        ) : null}
+        {showProviderDetails && isConnected && <span className="api-latency-pill">{statusData?.llm?.configured ? statusData.llm.provider : 'Setup required'}</span>}
       </button>
 
       {/* Connection Detail Modal */}
@@ -195,12 +192,12 @@ export default function ApiStatusModal({ className = '' }: ApiStatusModalProps) 
                 )}
                 <div>
                   <h4 className="banner-title">
-                    {isConnected ? 'All Core Subsystems Operational' : 'Backend Connection Issue'}
+                    {isConnected ? 'Backend connected' : 'Backend Connection Issue'}
                   </h4>
                   <p className="banner-desc">
                     {isConnected
-                      ? `FastAPI server responding at sub-second speeds (${statusData?.total_latency_ms || 0}ms).`
-                      : 'Ensure FastAPI backend is running on port 8000.'}
+                      ? `FastAPI and the vector store responded. Model credentials are checked when you ask a question.`
+                      : 'Check the backend and vector store.'}
                   </p>
                 </div>
               </div>
@@ -208,41 +205,32 @@ export default function ApiStatusModal({ className = '' }: ApiStatusModalProps) 
 
             {/* 2x2 Services Grid */}
             <div className="services-grid">
-              {/* Card 1: Groq LLM */}
+              {/* Card 1: Model configuration */}
               <div className="service-card">
                 <div className="service-card-header">
                   <div style={{ display: 'flex', alignItems: 'center' }}>
                     <div className="service-icon">
                       <Cpu size={18} />
                     </div>
-                    <span className="service-name">LLM Inference (Groq)</span>
+                    <span className="service-name">Language model</span>
                   </div>
-                  <span className={`badge-pill ${statusData?.llm?.connected ? 'pill-success' : 'pill-danger'}`}>
-                    {statusData?.llm?.connected ? 'Online' : 'Offline'}
+                  <span className={`badge-pill ${statusData?.llm?.configured ? 'pill-success' : 'pill-danger'}`}>
+                    {statusData?.llm?.configured ? 'Configured' : 'Setup required'}
                   </span>
                 </div>
 
                 <div className="service-details">
-                  <div className="detail-row">
-                    <span className="detail-key">Model:</span>
-                    <span className="detail-val font-mono">{statusData?.llm?.model || 'llama-3.3-70b-versatile'}</span>
-                  </div>
-                  <div className="detail-row">
-                    <span className="detail-key">Provider:</span>
-                    <span className="detail-val">{statusData?.llm?.provider || 'Groq'}</span>
-                  </div>
-                  <div className="detail-row">
-                    <span className="detail-key">Latency:</span>
-                    <span className="detail-val font-mono">
-                      {statusData?.llm?.latency_ms ? `${statusData.llm.latency_ms} ms` : 'N/A'}
-                    </span>
-                  </div>
-                  <div className="detail-row">
-                    <span className="detail-key">API Status:</span>
-                    <span className="detail-val text-green-400">
-                      {statusData?.llm?.connected ? 'Connected (Authenticated)' : 'Check GROQ_API_KEY'}
-                    </span>
-                  </div>
+                  {showProviderDetails && <>
+                    <div className="detail-row">
+                      <span className="detail-key">Model:</span>
+                      <span className="detail-val font-mono">{statusData?.llm?.model || 'Unavailable'}</span>
+                    </div>
+                    <div className="detail-row">
+                      <span className="detail-key">Provider:</span>
+                      <span className="detail-val">{statusData?.llm?.provider || 'Unavailable'}</span>
+                    </div>
+                  </>}
+                  {statusData?.llm?.error && <p role="alert">{statusData.llm.error}</p>}
                 </div>
               </div>
 

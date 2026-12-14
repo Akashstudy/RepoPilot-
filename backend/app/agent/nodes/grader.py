@@ -70,7 +70,7 @@ def grade_documents(state: GraphState) -> dict:
 
     formatted_docs = "\n".join(doc_previews)
 
-    llm = get_chat_llm(temperature=0.0)
+    llm = get_chat_llm(temperature=0.0, lightweight=True)
 
     prompt = ChatPromptTemplate.from_messages(
         [

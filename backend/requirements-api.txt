@@ -1,0 +1,16 @@
+# Runtime for the Docker API. Evaluation and event pipelines use requirements.txt.
+fastapi
+uvicorn[standard]
+pydantic-settings
+gitpython
+langchain-core
+langchain-text-splitters
+langchain-groq
+langchain-openai
+langchain-chroma
+langgraph
+chromadb
+tavily-python
+httpx
+certifi
+requests

@@ -3,37 +3,35 @@ FastAPI server — the HTTP interface to the RepoPilot agent.
 
 Endpoints:
   GET  /health       — Basic health check
-  GET  /api/status   — Live connection & API key verification for Groq, Embeddings, Chroma, and Tavily
+  GET  /api/status   — Local configuration and vector store status
   POST /ask          — Ask a question about the repository (JSON response)
   POST /ask/stream   — Ask a question with Server-Sent Events (SSE streaming)
   POST /ingest       — Ingest a GitHub repository into the vector store
 """
 
 import time
+import re
 import logging
 import uuid
 import asyncio
 import json
-import os
-import certifi
+from collections import deque
+from threading import Lock
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from typing import Optional, Dict, Any, List
-
-# Ensure certifi CA bundle is used globally
-os.environ["SSL_CERT_FILE"] = certifi.where()
-os.environ["REQUESTS_CA_BUNDLE"] = certifi.where()
-os.environ["CURL_CA_BUNDLE"] = certifi.where()
+from typing import Literal, Optional, Dict, Any, List
 
 from app.config import settings
-from app.agent.llm import get_chat_llm
+from app.agent.llm import provider, model_name, configuration_error
+from app.agent.answers import events
 from app.agent.graph import get_agent
 from app.agent.state import GraphState
-from app.ingest.embedder import ingest_git_repo, get_vector_store_stats
-from app.ingest.loader import validate_git_repo_url
+from app.ingest.embedder import ingest_git_repo, get_vector_store, get_vector_store_stats
+from app.ingest.index_scope import repository_scope
+from app.ingest.loader import RepositoryCloneError, validate_git_repo_url
 
 # ── Logging ──────────────────────────────────────────────
 logging.basicConfig(
@@ -43,13 +41,51 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+demo_requests = deque()
+demo_requests_lock = Lock()
+
+
+def validate_target(url: str) -> str:
+    url = validate_git_repo_url(url)
+    if settings.demo_repository and not re.fullmatch(
+        r"https://github[.]com/[A-Za-z0-9-]+/(?![.]+$)[A-Za-z0-9_.-]+", url, re.I | re.ASCII
+    ):
+        raise ValueError("Paste a public GitHub repository URL such as https://github.com/owner/repo.")
+    return url
+
+
+def enforce_demo_limit():
+    now = time.monotonic()
+    with demo_requests_lock:
+        while demo_requests and now - demo_requests[0] >= 3600:
+            demo_requests.popleft()
+        if len(demo_requests) >= 12:
+            raise HTTPException(status_code=429, detail="The demo has reached its hourly request limit.")
+        demo_requests.append(now)
+
+
+def indexed_chunks(repo, store=None, limit=None):
+    with repository_scope(repo) as scope:
+        store = get_vector_store() if store is None else store
+        kwargs = {"limit": limit} if limit is not None else {}
+        return len(store.get(where=scope, include=[], **kwargs)["ids"])
+
+
+def seed_demo_repository():
+    repo = settings.demo_repository
+    if not indexed_chunks(repo, limit=1):
+        ingest_git_repo(repo)
+
+
 # ── Lifespan ─────────────────────────────────────────────
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup / shutdown lifecycle."""
     logger.info("RepoPilot backend starting up...")
-    logger.info(f"LLM model: {settings.llm_model}")
+    logger.info(f"LLM model: {model_name()}")
     logger.info(f"Embedding provider: {settings.embedding_provider}")
+    if settings.demo_repository:
+        await asyncio.to_thread(seed_demo_repository)
     yield
     logger.info("RepoPilot backend shutting down...")
 
@@ -75,7 +111,8 @@ app.add_middleware(
 
 # ── Request / Response Models ────────────────────────────
 class AskRequest(BaseModel):
-    question: str = Field(..., min_length=1, description="The question to ask")
+    mode: Optional[Literal["fast", "balanced", "deep"]] = None
+    question: str = Field(..., min_length=1, pattern=r"\S", description="The question to ask")
     repo_url: str = Field(..., description="The repository URL to query against")
     session_id: Optional[str] = Field(
         default=None, description="Session ID (auto-generated if not provided)"
@@ -95,7 +132,9 @@ class Citation(BaseModel):
 class AskResponse(BaseModel):
     answer: str
     citations: List[Citation]
-    confidence: float
+    confidence: Optional[float] = None
+    verified: Optional[bool] = None
+    cached: bool = False
     session_id: str
 
 
@@ -110,6 +149,7 @@ class IngestResponse(BaseModel):
     message: str
     repo: str
     chunks_stored: int
+    reused_index: bool = False
 
 
 # ── Endpoints ────────────────────────────────────────────
@@ -121,32 +161,16 @@ async def health():
 
 @app.get("/api/status")
 async def api_status():
-    """
-    Live verification of all API keys and core subsystem components:
-    - Groq LLM API connectivity & latency
-    - Vector store stats (Chroma DB collection & chunks)
-    - Embeddings model status
-    - Tavily search configuration
-    """
+    """Read configuration and vector storage without using AI quota."""
     start_time = time.time()
-    groq_ok = False
-    groq_latency = 0.0
-    groq_error = None
-
-    # 1. Test Groq LLM Connectivity
-    if settings.groq_api_key:
-        try:
-            t0 = time.time()
-            llm = get_chat_llm(temperature=0.0)
-            # Lightweight invocation to verify the API key
-            res = await asyncio.to_thread(llm.invoke, "hi")
-            groq_latency = round((time.time() - t0) * 1000, 1)
-            groq_ok = bool(res and res.content)
-        except Exception as e:
-            logger.warning(f"Groq API verification failed: {e}")
-            groq_error = str(e)
+    error = configuration_error()
+    llm_status = {"configured": error is None, "error": error}
+    if settings.demo_repository:
+        if error:
+            llm_status["error"] = "The demo model is unavailable."
     else:
-        groq_error = "Groq API key not configured in .env"
+        llm_status["provider"] = {"gemini": "Gemini", "groq": "Groq", "local": "Local"}[provider()]
+        llm_status["model"] = model_name()
 
     # 2. Test Chroma Vector Store
     vector_stats = get_vector_store_stats()
@@ -165,20 +189,14 @@ async def api_status():
     }
 
     total_latency = round((time.time() - start_time) * 1000, 1)
-    is_connected = groq_ok and (vector_stats.get("status") == "ready")
+    is_connected = vector_stats.get("status") == "ready"
 
     return {
         "connected": is_connected,
-        "status": "connected" if is_connected else "degraded" if groq_ok else "error",
+        "status": "error" if not is_connected else "degraded" if error else "connected",
         "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "total_latency_ms": total_latency,
-        "llm": {
-            "provider": "Groq",
-            "model": settings.llm_model,
-            "connected": groq_ok,
-            "latency_ms": groq_latency,
-            "error": groq_error,
-        },
+        "llm": llm_status,
         "vector_store": vector_stats,
         "embeddings": embedding_status,
         "tavily": tavily_status,
@@ -192,142 +210,116 @@ async def ingest(request: IngestRequest):
     chunking source files, and indexing vectors in Chroma DB.
     """
     try:
-        validated_url = validate_git_repo_url(request.repo_url)
+        validated_url = validate_target(request.repo_url)
     except ValueError as val_err:
         raise HTTPException(status_code=400, detail=str(val_err))
+
+    if settings.demo_repository:
+        enforce_demo_limit()
 
     try:
         logger.info(f"Starting deep codebase ingestion for repo URL {validated_url}...")
         
         vector_store = await asyncio.to_thread(ingest_git_repo, validated_url)
-        count = vector_store._collection.count()
+        count = await asyncio.to_thread(indexed_chunks, validated_url, vector_store)
         return IngestResponse(
             message=f"Successfully analyzed and indexed {validated_url}",
             repo=validated_url,
             chunks_stored=count,
         )
+    except RepositoryCloneError as error:
+        logger.warning("Repository download failed", exc_info=True)
+        count = await asyncio.to_thread(indexed_chunks, validated_url)
+        if count:
+            return IngestResponse(message="Repository download failed. Using the saved index.",
+                                  repo=validated_url, chunks_stored=count, reused_index=True)
+        raise HTTPException(status_code=502, detail=(
+            "Could not download this repository. Check that it is public and that GitHub is reachable. "
+            "This repository has no saved index."
+        )) from error
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"Ingestion failed: {e}", exc_info=True)
+        if settings.demo_repository:
+            raise HTTPException(status_code=500, detail="Unable to index this repository.") from e
         raise HTTPException(status_code=500, detail=f"Ingestion failed: {str(e)}")
 
 
-@app.post("/ask", response_model=AskResponse)
-async def ask(request: AskRequest):
-    """
-    Ask a question about the repository codebase.
-    """
+def prepare(request):
     try:
-        validated_url = validate_git_repo_url(request.repo_url)
-    except ValueError as val_err:
-        raise HTTPException(status_code=400, detail=str(val_err))
+        request.repo_url = validate_target(request.repo_url)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    if error := configuration_error():
+        raise HTTPException(status_code=503, detail="The demo model is unavailable." if settings.demo_repository else error)
+    if settings.demo_repository:
+        if len(request.question) > 1000:
+            raise HTTPException(status_code=422, detail="Keep demo questions under 1,000 characters.")
+        enforce_demo_limit()
+        request.mode = "fast" if request.mode == "fast" else "balanced"
+    return request.session_id or str(uuid.uuid4())
 
-    session_id = request.session_id or str(uuid.uuid4())
 
-    initial_state: GraphState = {
-        "question": request.question.strip(),
-        "repo_url": validated_url,
-        "documents": [],
-        "generation": "",
-        "web_search_needed": False,
-        "confidence_score": 0.0,
-        "citations": [],
-        "trace_events": [],
-        "retry_count": 0,
-        "route_decision": "",
-        "session_id": session_id,
-        "chat_history": request.history or [],
-    }
-
+def answer_events(request, session_id):
     try:
-        agent = get_agent()
-        result = await asyncio.to_thread(agent.invoke, initial_state)
-
-        citations_data = []
-        for c in result.get("citations", []):
-            citations_data.append(
-                Citation(
-                    source=c.get("source", ""),
-                    url=c.get("url", ""),
-                    type=c.get("type", "code"),
-                    lines=c.get("lines", 0),
-                )
+        # Preserve the original LangGraph contract for clients that omit mode.
+        if request.mode is None:
+            state: GraphState = {
+                "question": request.question.strip(), "repo_url": request.repo_url,
+                "chat_history": request.history or [], "session_id": session_id,
+                "documents": [], "generation": "", "web_search_needed": False,
+                "confidence_score": 0.0, "citations": [], "trace_events": [],
+                "retry_count": 0, "route_decision": "",
+            }
+            for update in get_agent().stream(state, stream_mode="updates"):
+                for node, data in update.items():
+                    state.update(data)
+                    yield {"type": "node_update", "node": node,
+                           "data": {k: v for k, v in data.items() if k != "documents"}}
+            yield {"type": "done", "session_id": session_id, "answer": state["generation"],
+                   "citations": state["citations"], "confidence": state["confidence_score"]}
+            return
+        for event in events(request):
+            if event["type"] == "done":
+                event = {**event, "session_id": session_id}
+            yield event
+    except Exception as error:
+        logger.error("Answer failed (%s)", type(error).__name__)
+        status = getattr(error, "status_code", None)
+        if status in (500, 502, 503, 504):
+            message = f"The model service is temporarily unavailable (HTTP {status}). Try again shortly."
+        elif status == 429:
+            message = "The model provider reached a rate or quota limit. Wait before retrying."
+        elif status in (401, 403):
+            message = (
+                "The demo model is unavailable."
+                if settings.demo_repository
+                else "The provider denied access. Check your backend API key and model permissions."
             )
+        else:
+            message = "The answer was interrupted. Try again or check the backend logs."
+        yield {"type": "error", "message": message}
 
-        return AskResponse(
-            answer=result.get("generation", "I couldn't generate an answer based on the repository context."),
-            citations=citations_data,
-            confidence=result.get("confidence_score", 0.8),
-            session_id=session_id,
-        )
-    except Exception as e:
-        logger.error(f"Agent invocation failed: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=500, detail=f"Agent error: {str(e)}"
-        )
+
+@app.post("/ask", response_model=AskResponse)
+def ask(request: AskRequest):
+    for event in answer_events(request, prepare(request)):
+        if event["type"] == "done":
+            return AskResponse(**event)
+        if event["type"] == "error":
+            raise HTTPException(status_code=502, detail=event["message"])
 
 
 @app.post("/ask/stream")
-async def ask_stream(request: AskRequest):
-    """
-    Ask a question with Server-Sent Events streaming.
-    """
-    try:
-        validated_url = validate_git_repo_url(request.repo_url)
-    except ValueError as val_err:
-        raise HTTPException(status_code=400, detail=str(val_err))
+def ask_stream(request: AskRequest):
+    session_id = prepare(request)
 
-    session_id = request.session_id or str(uuid.uuid4())
+    def stream():
+        for event in answer_events(request, session_id):
+            yield f"data: {json.dumps(event, default=str)}\n\n"
 
-    initial_state: GraphState = {
-        "question": request.question.strip(),
-        "repo_url": validated_url,
-        "documents": [],
-        "generation": "",
-        "web_search_needed": False,
-        "confidence_score": 0.0,
-        "citations": [],
-        "trace_events": [],
-        "retry_count": 0,
-        "route_decision": "",
-        "session_id": session_id,
-        "chat_history": request.history or [],
-    }
-
-    async def event_generator():
-        """Generate SSE events from the agent's node transitions."""
-        try:
-            agent = get_agent()
-
-            for event in agent.stream(initial_state, stream_mode="updates"):
-                for node_name, node_output in event.items():
-                    sse_data = json.dumps(
-                        {
-                            "type": "node_update",
-                            "node": node_name,
-                            "data": {
-                                k: v
-                                for k, v in node_output.items()
-                                if k not in ("documents",)
-                            },
-                        },
-                        default=str,
-                    )
-                    yield f"data: {sse_data}\n\n"
-
-            yield f"data: {json.dumps({'type': 'done', 'session_id': session_id})}\n\n"
-
-        except Exception as e:
-            error_data = json.dumps({"type": "error", "message": str(e)})
-            yield f"data: {error_data}\n\n"
-
-    return StreamingResponse(
-        event_generator(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Session-ID": session_id,
-        },
-    )
+    return StreamingResponse(stream(), media_type="text/event-stream", headers={
+        "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no",
+        "X-Session-ID": session_id,
+    })

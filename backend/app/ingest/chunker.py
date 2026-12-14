@@ -104,6 +104,12 @@ def chunk_documents(documents: List[Document]) -> List[Document]:
         repo = doc.metadata.get("repo", "repository")
 
         for idx, chunk in enumerate(chunks):
+            start = chunk.metadata.get("start_index", -1)
+            if start >= 0 and "/blob/" in chunk.metadata.get("url", ""):
+                line = doc.page_content.count("\n", 0, start) + 1
+                end = line + chunk.page_content.count("\n")
+                chunk.metadata["line_start"] = line
+                chunk.metadata["url"] += f"#L{line}-L{end}"
             # Inject rich breadcrumb header into the chunk's content for the embedding & LLM
             header = f"[Repository: {repo}] [File: {source}] [Type: {doc_type}] [Chunk: {idx + 1}/{len(chunks)}]"
             chunk.page_content = f"{header}\n---\n{chunk.page_content}"

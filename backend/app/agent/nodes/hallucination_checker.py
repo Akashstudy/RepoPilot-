@@ -57,7 +57,7 @@ def check_hallucination(state: GraphState) -> dict:
         ]
     )
 
-    llm = get_chat_llm(temperature=0.0)
+    llm = get_chat_llm(temperature=0.0, lightweight=True)
 
     prompt = ChatPromptTemplate.from_messages(
         [
@@ -72,7 +72,7 @@ def check_hallucination(state: GraphState) -> dict:
         {"documents": docs_text, "generation": generation}
     ).strip().lower()
 
-    is_grounded = "grounded" in result and "not_grounded" not in result
+    is_grounded = result == "grounded"
 
     if is_grounded:
         logger.info("Hallucination check: PASSED (answer is grounded)")

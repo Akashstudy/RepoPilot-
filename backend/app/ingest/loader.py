@@ -15,7 +15,7 @@ import logging
 from urllib.parse import urlparse
 import ipaddress
 from typing import List, Dict, Set, Tuple
-from git import Repo
+from git import GitCommandError, Repo
 from langchain_core.documents import Document
 
 logger = logging.getLogger(__name__)
@@ -28,6 +28,10 @@ BLOCKED_HOSTNAMES: Set[str] = {
     "169.254.169.254", # AWS/GCP/Azure instance metadata
     "metadata.google.internal",
 }
+
+class RepositoryCloneError(RuntimeError):
+    """Git could not download the repository."""
+
 
 def validate_git_repo_url(url: str) -> str:
     """
@@ -152,6 +156,11 @@ KEY_CONFIG_FILES: Set[str] = {
 }
 
 
+def repo_key(url: str) -> str:
+    url = url.rstrip("/").removesuffix(".git")
+    return url.lower() if urlparse(url).hostname == "github.com" else url
+
+
 class GitRepoLoader:
     """Loads and profiles documents from a cloned Git repository."""
 
@@ -262,81 +271,85 @@ class GitRepoLoader:
         key_configs: Dict[str, str] = {}
 
         with tempfile.TemporaryDirectory() as temp_dir:
+            logger.info(f"Cloning {self.repo_url} into temporary directory {temp_dir}...")
             try:
-                logger.info(f"Cloning {self.repo_url} into temporary directory {temp_dir}...")
-                Repo.clone_from(self.repo_url, temp_dir, depth=1)
+                clone = Repo.clone_from(self.repo_url, temp_dir, depth=1)
+            except GitCommandError as error:
+                raise RepositoryCloneError("Git could not download the repository.") from error
+            revision = clone.head.commit.hexsha
 
-                for root, dirs, files in os.walk(temp_dir):
-                    # Filter out ignored directories in place
-                    dirs[:] = [d for d in dirs if not self._should_skip_dir(d)]
+            for root, dirs, files in os.walk(temp_dir):
+                # Filter out ignored directories in place
+                dirs[:] = [d for d in dirs if not self._should_skip_dir(d)]
 
-                    rel_root = os.path.relpath(root, temp_dir)
-                    current_dir = "." if rel_root == "." else rel_root
+                rel_root = os.path.relpath(root, temp_dir)
+                current_dir = "." if rel_root == "." else rel_root
 
-                    for file in sorted(files):
-                        if self._should_skip_file(file):
+                for file in sorted(files):
+                    if self._should_skip_file(file):
+                        continue
+
+                    ext = os.path.splitext(file)[1].lower()
+                    file_path = os.path.join(root, file)
+                    if os.path.islink(file_path):
+                        continue
+                    rel_path = os.path.relpath(file_path, temp_dir)
+                    lower_name = file.lower()
+
+                    # Classify file
+                    file_type = self._classify_file(rel_path, file, ext)
+                    if file_type == "other" and lower_name not in KEY_CONFIG_FILES:
+                        continue
+
+                    file_tree.append(rel_path)
+                    dir_map.setdefault(current_dir, []).append(file)
+
+                    # Read file content
+                    try:
+                        # Skip excessively large files (> 500KB) to prevent bloat
+                        if os.path.getsize(file_path) > 500 * 1024:
+                            logger.debug(f"Skipping oversized file {rel_path}")
                             continue
 
-                        ext = os.path.splitext(file)[1].lower()
-                        file_path = os.path.join(root, file)
-                        rel_path = os.path.relpath(file_path, temp_dir)
-                        lower_name = file.lower()
+                        with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
+                            content = f.read()
 
-                        # Classify file
-                        file_type = self._classify_file(rel_path, file, ext)
-                        if file_type == "other" and lower_name not in KEY_CONFIG_FILES:
+                        if not content.strip():
                             continue
 
-                        file_tree.append(rel_path)
-                        dir_map.setdefault(current_dir, []).append(file)
+                        # Save key configuration snippets for the architecture summary
+                        if lower_name in KEY_CONFIG_FILES and len(key_configs) < 5:
+                            key_configs[rel_path] = content[:1500]
 
-                        # Read file content
-                        try:
-                            # Skip excessively large files (> 500KB) to prevent bloat
-                            if os.path.getsize(file_path) > 500 * 1024:
-                                logger.debug(f"Skipping oversized file {rel_path}")
-                                continue
+                        line_count = len(content.splitlines())
 
-                            with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
-                                content = f.read()
-
-                            if not content.strip():
-                                continue
-
-                            # Save key configuration snippets for the architecture summary
-                            if lower_name in KEY_CONFIG_FILES and len(key_configs) < 5:
-                                key_configs[rel_path] = content[:1500]
-
-                            line_count = len(content.splitlines())
-
-                            docs.append(
-                                Document(
-                                    page_content=content,
-                                    metadata={
-                                        "source": rel_path,
-                                        "filename": file,
-                                        "extension": ext,
-                                        "type": file_type,
-                                        "repo": self.repo_name,
-                                        "line_count": line_count,
-                                        "url": f"{self.repo_url}/blob/main/{rel_path}",
-                                    },
-                                )
+                        docs.append(
+                            Document(
+                                page_content=content,
+                                metadata={
+                                    "source": rel_path,
+                                    "filename": file,
+                                    "extension": ext,
+                                    "type": file_type,
+                                    "repo": self.repo_name,
+                                    "line_count": line_count,
+                                    "url": f"{self.repo_url.removesuffix('.git')}/blob/{revision}/{rel_path}",
+                                },
                             )
-                        except Exception as e:
-                            logger.warning(f"Error reading file {rel_path}: {e}")
+                        )
+                    except Exception as e:
+                        logger.warning(f"Error reading file {rel_path}: {e}")
 
-                # Build and prepend the repo architecture document
-                if file_tree:
-                    arch_doc = self._build_repo_architecture_document(file_tree, dir_map, key_configs)
-                    docs.insert(0, arch_doc)
+            # Build and prepend the repo architecture document
+            if file_tree:
+                arch_doc = self._build_repo_architecture_document(file_tree, dir_map, key_configs)
+                docs.insert(0, arch_doc)
 
-            except Exception as e:
-                logger.error(f"Failed to clone or process {self.repo_url}: {e}", exc_info=True)
-                return []
 
         logger.info(
             f"Successfully indexed {len(docs)} documents from {self.repo_name} "
             f"(including architecture overview, code, configs, and docs)"
         )
+        for doc in docs:
+            doc.metadata.update(repository=repo_key(self.repo_url), revision=revision)
         return docs

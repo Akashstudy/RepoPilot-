@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { Database, GitBranch, CheckCircle, AlertCircle, RefreshCw } from 'lucide-react';
-import { getApiUrl } from '@/lib/api';
+import { getApiUrl, readApiResponse } from '@/lib/api';
 
 interface RepoIngesterProps {
   onIngestSuccess: (repoUrl: string) => void;
@@ -14,7 +14,7 @@ export default function RepoIngester({ onIngestSuccess, activeRepo }: RepoIngest
   const [isIngesting, setIsIngesting] = useState(false);
   const [ingestStatus, setIngestStatus] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
-  const [successInfo, setSuccessInfo] = useState<{ repo: string; chunks: number } | null>(null);
+  const [successInfo, setSuccessInfo] = useState<{ repo: string; chunks: number; reused: boolean } | null>(null);
 
   const handleIngest = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -46,18 +46,15 @@ export default function RepoIngester({ onIngestSuccess, activeRepo }: RepoIngest
       clearTimeout(statusTimer);
       clearTimeout(statusTimer2);
 
-      const data = await res.json();
-
-      if (!res.ok) {
-        throw new Error(data.detail || 'Ingestion failed');
-      }
+      const data = await readApiResponse(res);
 
       setSuccessInfo({
         repo: data.repo,
         chunks: data.chunks_stored,
+        reused: data.reused_index === true,
       });
 
-      onIngestSuccess(repoUrl.trim());
+      onIngestSuccess(data.repo);
       setRepoUrl('');
     } catch (err: any) {
       setError(err.message || 'An unexpected error occurred during ingestion.');
@@ -107,7 +104,7 @@ export default function RepoIngester({ onIngestSuccess, activeRepo }: RepoIngest
         {successInfo && (
           <div className="success-message">
             <CheckCircle size={14} className="text-success" />
-            <span>Indexed {successInfo.chunks} codebase chunks!</span>
+            <span>{successInfo.reused ? "Download failed. Using the saved index" : "Indexed"} · {successInfo.chunks} chunks</span>
           </div>
         )}
 

@@ -1324,8 +1324,14 @@ a {
   color: #94a3b8;
 }
 
+.confidence-unknown {
+  color: #94a3b8;
+}
+
 .confidence-wrapper {
   display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
   align-items: center;
   padding-top: 2px;
 }
@@ -2321,3 +2327,28 @@ a {
 
 
 
+
+.answer-modes {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+  color: var(--text-muted);
+}
+.answer-modes button {
+  cursor: pointer;
+  padding: 6px 12px;
+  background: transparent;
+  color: var(--text-primary);
+  border-radius: 20px;
+  border: 1px solid var(--glass-border-hover);
+  text-transform: capitalize;
+}
+.answer-modes button[aria-pressed="true"] {
+  color: #7dd3fc;
+  border-color: #38bdf8;
+  background: #38bdf81a;
+}
+.answer-modes small { margin-left: 6px; }
+.chat-input { min-width: 0; }

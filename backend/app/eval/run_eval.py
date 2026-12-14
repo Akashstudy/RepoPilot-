@@ -3,6 +3,7 @@ RAGAS evaluation runner — runs the eval dataset through the agent and scores
 faithfulness, answer relevancy, and context precision.
 """
 
+import argparse
 import json
 import uuid
 import logging
@@ -27,12 +28,13 @@ def load_eval_dataset() -> list[dict]:
         return json.load(f)
 
 
-def run_agent_on_question(question: str) -> dict:
+def run_agent_on_question(question: str, repo_url: str) -> dict:
     """Run the agent on a single question and collect outputs."""
     agent = get_agent()
 
     initial_state: GraphState = {
         "question": question,
+        "repo_url": repo_url,
         "documents": [],
         "generation": "",
         "web_search_needed": False,
@@ -56,7 +58,7 @@ def run_agent_on_question(question: str) -> dict:
     }
 
 
-def run_evaluation():
+def run_evaluation(repo_url: str):
     """
     Run the full evaluation pipeline:
     1. Load the eval dataset
@@ -75,7 +77,7 @@ def run_evaluation():
         logger.info(f"[{i+1}/{len(dataset)}] ({category}) {question}")
 
         try:
-            result = run_agent_on_question(question)
+            result = run_agent_on_question(question, repo_url)
             agent_results.append(
                 {
                     "question": question,
@@ -222,4 +224,6 @@ def run_evaluation():
 
 
 if __name__ == "__main__":
-    run_evaluation()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("repo_url", help="URL of an already indexed repository")
+    run_evaluation(parser.parse_args().repo_url)

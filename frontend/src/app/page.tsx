@@ -13,6 +13,8 @@ import {
 } from '@/lib/chatSessionStorage';
 import { GitBranch, Layers, Sparkles, Terminal, History, Plus, MessageSquare } from 'lucide-react';
 
+const demoMode = process.env.NEXT_PUBLIC_DEMO_MODE === "1";
+
 export default function Home() {
   const [activeRepo, setActiveRepo] = useState<string | null>(null);
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
@@ -28,7 +30,7 @@ export default function Home() {
     { name: 'RepoPilot', url: 'https://github.com/Akashstudy/RepoPilot-.git' },
     { name: 'LangChain', url: 'https://github.com/langchain-ai/langchain.git' },
     { name: 'FastAPI', url: 'https://github.com/tiangolo/fastapi.git' },
-  ];
+  ].filter((repo) => !demoMode || repo.name === 'RepoPilot');
 
   const handleSelectSession = useCallback((sessionId: string) => {
     const freshSessions = getStoredSessions();
@@ -121,7 +123,7 @@ export default function Home() {
         </div>
         
         <div className="sidebar-content">
-          <RepoIngester 
+          <RepoIngester
             onIngestSuccess={(repo) => {
               setActiveRepo(repo);
               setCurrentSessionId(null);
@@ -154,7 +156,8 @@ export default function Home() {
       {/* Main Content */}
       <main className="main-content">
         {activeRepo ? (
-          <ChatInterface 
+          <ChatInterface
+            key={activeRepo}
             activeRepo={activeRepo} 
             currentSessionId={currentSessionId}
             onSelectSession={handleSelectSession}
