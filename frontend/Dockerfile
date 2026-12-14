@@ -5,9 +5,7 @@ ARG BACKEND_URL
 ARG NEXT_PUBLIC_API_URL
 ARG NEXT_PUBLIC_DEMO_MODE
 ENV DOCKER_BUILD=1 NEXT_TELEMETRY_DISABLED=1
-RUN --mount=type=secret,id=ca,required=false \
-    if [ -f /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca; fi && \
-    npm ci --no-audit --no-fund && npm run build && \
+RUN npm ci --no-audit --no-fund && npm run build && \
     cp -r public .next/standalone/ && cp -r .next/static .next/standalone/.next/ && \
     mv .next/standalone /runtime && rm -rf node_modules .next /root/.npm
 
