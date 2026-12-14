@@ -374,7 +374,7 @@ export default function ChatInterface({
       {/* Input area */}
       <div className="chat-input-area">
         <div className="answer-modes" role="group" aria-label="Answer mode">
-          {['fast', 'balanced', 'deep'].map((option) => (
+          {(process.env.NEXT_PUBLIC_DEMO_MODE === '1' ? ['fast', 'balanced'] : ['fast', 'balanced', 'deep']).map((option) => (
             <button type="button" key={option} disabled={isLoading} aria-pressed={mode === option}
               onClick={() => setMode(option)}>{option}</button>
           ))}

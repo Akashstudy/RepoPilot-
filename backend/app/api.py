@@ -14,6 +14,8 @@ import logging
 import uuid
 import asyncio
 import json
+from collections import deque
+from threading import Lock
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -37,6 +39,28 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+demo_requests = deque()
+demo_requests_lock = Lock()
+
+
+def enforce_demo_limit(repo_url: str):
+    if repo_key(repo_url) != repo_key(settings.demo_repository):
+        raise HTTPException(status_code=403, detail="This demo uses the pre-indexed RepoPilot repository.")
+    now = time.monotonic()
+    with demo_requests_lock:
+        while demo_requests and now - demo_requests[0] >= 3600:
+            demo_requests.popleft()
+        if len(demo_requests) >= 12:
+            raise HTTPException(status_code=429, detail="The demo has reached its hourly request limit.")
+        demo_requests.append(now)
+
+
+def seed_demo_repository():
+    repo = settings.demo_repository
+    if not get_vector_store().get(where={"repository": repo_key(repo)}, limit=1, include=[])["ids"]:
+        ingest_git_repo(repo)
+
+
 # ── Lifespan ─────────────────────────────────────────────
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -44,6 +68,8 @@ async def lifespan(app: FastAPI):
     logger.info("RepoPilot backend starting up...")
     logger.info(f"LLM model: {model_name()}")
     logger.info(f"Embedding provider: {settings.embedding_provider}")
+    if settings.demo_repository:
+        await asyncio.to_thread(seed_demo_repository)
     yield
     logger.info("RepoPilot backend shutting down...")
 
@@ -166,6 +192,8 @@ async def ingest(request: IngestRequest):
     Ingest a git repository by cloning, analyzing codebase architecture,
     chunking source files, and indexing vectors in Chroma DB.
     """
+    if settings.demo_repository:
+        raise HTTPException(status_code=403, detail="This demo already has an indexed repository.")
     try:
         validated_url = validate_git_repo_url(request.repo_url)
     except ValueError as val_err:
@@ -210,6 +238,11 @@ def prepare(request):
         raise HTTPException(status_code=422, detail="Enter a question.")
     if error := configuration_error():
         raise HTTPException(status_code=503, detail=error)
+    if settings.demo_repository:
+        if len(request.question) > 1000:
+            raise HTTPException(status_code=422, detail="Keep demo questions under 1,000 characters.")
+        enforce_demo_limit(request.repo_url)
+        request.mode = "fast" if request.mode == "fast" else "balanced"
     return request.session_id or str(uuid.uuid4())
 
 

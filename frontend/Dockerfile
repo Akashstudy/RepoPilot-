@@ -3,6 +3,7 @@ WORKDIR /app
 COPY . .
 ARG BACKEND_URL
 ARG NEXT_PUBLIC_API_URL
+ARG NEXT_PUBLIC_DEMO_MODE
 ENV DOCKER_BUILD=1 NEXT_TELEMETRY_DISABLED=1
 RUN --mount=type=secret,id=ca,required=false \
     if [ -f /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca; fi && \

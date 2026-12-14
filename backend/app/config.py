@@ -14,6 +14,8 @@ class Settings(BaseSettings):
 
     """Central configuration for the RepoPilot agent core."""
 
+    demo_repository: str = ""
+
     # ── LLM ──────────────────────────────────────────────
     llm_provider: Literal["auto", "gemini", "groq", "local"] = "auto"
     gemini_api_key: str = Field(default="", repr=False)
