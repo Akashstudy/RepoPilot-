@@ -18,6 +18,10 @@
 
 </div>
 
+## Live Demo
+
+Select **RepoPilot** under **Quick Try** and ask “How does RepoPilot index a repository?” The sample repository is already indexed. The first request may take a moment while the demo wakes up. [Open the RepoPilot demo](https://frontend-production-d7591365.up.railway.app/)
+
 ---
 
 ## 🌟 Key Highlights & Engineering Innovations
