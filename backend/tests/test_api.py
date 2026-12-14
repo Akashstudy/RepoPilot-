@@ -56,3 +56,17 @@ def test_ask_accepts_history_field():
     # Note: validation succeeds before invoking mocked agent or erroring on non-existent repo
     # If the URL is valid format, it proceeds to invoke
     assert "history" in payload
+
+
+def test_demo_status_hides_model_metadata(monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "demo_repository", "https://github.com/Akashstudy/RepoPilot-")
+    monkeypatch.setattr(settings, "llm_provider", "gemini")
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    status = client.get("/api/status")
+    assert status.status_code == 200
+    assert status.json()["llm"] == {
+        "configured": False,
+        "error": "The demo model is unavailable.",
+    }

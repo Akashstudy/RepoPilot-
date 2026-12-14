@@ -16,14 +16,16 @@ import {
 } from 'lucide-react';
 import { getApiUrl } from '@/lib/api';
 
+const showProviderDetails = process.env.NEXT_PUBLIC_DEMO_MODE !== "1";
+
 interface ApiStatusData {
   connected: boolean;
   status: 'connected' | 'degraded' | 'error';
   checked_at: string;
   total_latency_ms: number;
   llm: {
-    provider: string;
-    model: string;
+    provider?: string;
+    model?: string;
     configured: boolean;
     error?: string | null;
   };
@@ -135,7 +137,7 @@ export default function ApiStatusModal({ className = '' }: ApiStatusModalProps) 
             : 'API Offline'}
         </span>
 
-        {isConnected && <span className="api-latency-pill">{statusData?.llm?.configured ? statusData.llm.provider : 'Setup required'}</span>}
+        {showProviderDetails && isConnected && <span className="api-latency-pill">{statusData?.llm?.configured ? statusData.llm.provider : 'Setup required'}</span>}
       </button>
 
       {/* Connection Detail Modal */}
@@ -218,14 +220,16 @@ export default function ApiStatusModal({ className = '' }: ApiStatusModalProps) 
                 </div>
 
                 <div className="service-details">
-                  <div className="detail-row">
-                    <span className="detail-key">Model:</span>
-                    <span className="detail-val font-mono">{statusData?.llm?.model || 'Unavailable'}</span>
-                  </div>
-                  <div className="detail-row">
-                    <span className="detail-key">Provider:</span>
-                    <span className="detail-val">{statusData?.llm?.provider || 'Unavailable'}</span>
-                  </div>
+                  {showProviderDetails && <>
+                    <div className="detail-row">
+                      <span className="detail-key">Model:</span>
+                      <span className="detail-val font-mono">{statusData?.llm?.model || 'Unavailable'}</span>
+                    </div>
+                    <div className="detail-row">
+                      <span className="detail-key">Provider:</span>
+                      <span className="detail-val">{statusData?.llm?.provider || 'Unavailable'}</span>
+                    </div>
+                  </>}
                   {statusData?.llm?.error && <p role="alert">{statusData.llm.error}</p>}
                 </div>
               </div>

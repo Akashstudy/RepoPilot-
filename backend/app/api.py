@@ -148,7 +148,13 @@ async def api_status():
     """Read configuration and vector storage without using AI quota."""
     start_time = time.time()
     error = configuration_error()
-    label = {"gemini": "Gemini", "groq": "Groq", "local": "Local"}[provider()]
+    llm_status = {"configured": error is None, "error": error}
+    if settings.demo_repository:
+        if error:
+            llm_status["error"] = "The demo model is unavailable."
+    else:
+        llm_status["provider"] = {"gemini": "Gemini", "groq": "Groq", "local": "Local"}[provider()]
+        llm_status["model"] = model_name()
 
     # 2. Test Chroma Vector Store
     vector_stats = get_vector_store_stats()
@@ -174,12 +180,7 @@ async def api_status():
         "status": "error" if not is_connected else "degraded" if error else "connected",
         "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "total_latency_ms": total_latency,
-        "llm": {
-            "provider": label,
-            "model": model_name(),
-            "configured": error is None,
-            "error": error,
-        },
+        "llm": llm_status,
         "vector_store": vector_stats,
         "embeddings": embedding_status,
         "tavily": tavily_status,
@@ -237,7 +238,7 @@ def prepare(request):
     if not request.question.strip():
         raise HTTPException(status_code=422, detail="Enter a question.")
     if error := configuration_error():
-        raise HTTPException(status_code=503, detail=error)
+        raise HTTPException(status_code=503, detail="The demo model is unavailable." if settings.demo_repository else error)
     if settings.demo_repository:
         if len(request.question) > 1000:
             raise HTTPException(status_code=422, detail="Keep demo questions under 1,000 characters.")
@@ -277,7 +278,11 @@ def answer_events(request, session_id):
         elif status == 429:
             message = "The model provider reached a rate or quota limit. Wait before retrying."
         elif status in (401, 403):
-            message = "The provider denied access. Check your backend API key and model permissions."
+            message = (
+                "The demo model is unavailable."
+                if settings.demo_repository
+                else "The provider denied access. Check your backend API key and model permissions."
+            )
         else:
             message = "The answer was interrupted. Try again or check the backend logs."
         yield {"type": "error", "message": message}
