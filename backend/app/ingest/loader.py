@@ -194,7 +194,7 @@ class GitRepoLoader:
         lower_name = filename.lower()
         if lower_name in KEY_CONFIG_FILES or ext in CONFIG_EXTENSIONS:
             return "configuration"
-        elif ext in DOC_EXTENSIONS:
+        elif lower_name == "readme" or ext in DOC_EXTENSIONS:
             return "documentation"
         elif ext in CODE_EXTENSIONS:
             return "code"

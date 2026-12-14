@@ -103,3 +103,14 @@ def test_refresh_only_publishes_a_complete_index(tmp_path, monkeypatch):
     assert set(visible()) == {doc.page_content for doc in replacement}
     assert store.get(where={"repository": repository}, include=[])["ids"] == []
     assert store.get(where={"repository": other}, include=["documents"])["documents"] == ["unrelated"]
+
+
+def test_loader_indexes_extensionless_readme():
+    def populate(url, directory, depth):
+        (Path(directory) / "README").write_text("Hello World!")
+        return Mock(**{"head.commit.hexsha": "abc123"})
+
+    with patch("app.ingest.loader.Repo.clone_from", side_effect=populate):
+        docs = GitRepoLoader("https://github.com/example/hello").load_all()
+    assert any(doc.page_content == "Hello World!" and doc.metadata["type"] == "documentation"
+               for doc in docs)
