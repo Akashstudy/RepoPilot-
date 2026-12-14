@@ -4,12 +4,15 @@ Chroma vector store setup — embeds, indexes, and stores codebase chunks with c
 
 import os
 import logging
+from threading import Lock
+from uuid import uuid4
 from typing import List, Optional, Dict, Any
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 from langchain_chroma import Chroma
 
 from app.config import settings
+from app.ingest.index_scope import active_index, publication_lock, publish_index
 
 logger = logging.getLogger(__name__)
 
@@ -121,36 +124,51 @@ def get_vector_store_stats() -> Dict[str, Any]:
         }
 
 
+_index_writer = Lock()
+
+
 def embed_and_store(chunks: List[Document], repo_name: Optional[str] = None) -> Chroma:
-    """
-    Embed document chunks and store them in Chroma.
-    Cleans up any previous chunks from the same repo to ensure fresh indices.
-    """
+    """Build an invisible replacement, then publish it after all batches succeed."""
     vector_store = get_vector_store()
+    repository = chunks[0].metadata.get("repository") if chunks and repo_name else None
+    index = f"index:{uuid4().hex}" if repository else None
+    if index:
+        chunks = [
+            Document(page_content=doc.page_content, metadata={
+                **doc.metadata, "repository": index, "index_owner": repository,
+            })
+            for doc in chunks
+        ]
 
-    if repo_name:
+    with _index_writer:
         try:
-            # Delete old chunks for this repo if they exist
-            logger.info(f"Removing any existing vectors for repository: {repo_name}")
-            repository = chunks[0].metadata.get("repository") if chunks else None
-            if repository:
-                vector_store._collection.delete(where={"repository": repository})
-        except Exception as e:
-            raise RuntimeError("Failed to replace previous index") from e
+            batch_size = 100
+            for start in range(0, len(chunks), batch_size):
+                vector_store.add_documents(chunks[start : start + batch_size])
+            if index:
+                with publication_lock:
+                    previous = active_index(repository)
+                    publish_index(repository, index)
+        except Exception:
+            if index:
+                try:
+                    vector_store.delete(where={"repository": index})
+                except Exception:
+                    logger.exception("Could not clean up an unpublished index")
+            raise
 
-    logger.info(
-        f"Embedding {len(chunks)} chunks using {settings.embedding_provider} "
-        f"provider, storing into Chroma at {settings.chroma_persist_dir}"
-    )
+        if index:
+            with publication_lock:
+                try:
+                    if previous == repository:
+                        vector_store.delete(where={"repository": repository})
+                    vector_store.delete(where={"$and": [
+                        {"index_owner": repository}, {"repository": {"$ne": index}},
+                    ]})
+                except Exception:
+                    logger.exception("New index is active, but obsolete vectors could not be removed")
 
-    # Batch add documents in groups of 100 to avoid memory spikes
-    batch_size = 100
-    for i in range(0, len(chunks), batch_size):
-        batch = chunks[i : i + batch_size]
-        vector_store.add_documents(batch)
-        logger.debug(f"Stored batch {i // batch_size + 1}/{(len(chunks) + batch_size - 1) // batch_size}")
-
-    logger.info(f"Successfully indexed {len(chunks)} chunks in Chroma")
+    logger.info("Indexed %s chunks in Chroma", len(chunks))
     return vector_store
 
 

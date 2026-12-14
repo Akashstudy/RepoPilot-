@@ -1,0 +1,16 @@
+{
+  "repository": "https://github.com/Akashstudy/RepoPilot-",
+  "commit": "052f7268f18c0f8d9069fae4a612c18f1f7dbf7d",
+  "cases": [
+    {"id": "overview", "question": "What does RepoPilot do?", "expected": "It indexes Git repository source and documentation and answers questions with source citations.", "sources": ["README.md"]},
+    {"id": "ingest", "question": "Trace the ingestion flow from the FastAPI endpoint through embedding.", "expected": "The API invokes the ingest pipeline, which clones the repository, chunks its documents and stores embeddings in Chroma.", "sources": ["backend/app/api.py", "backend/app/ingest/embedder.py"]},
+    {"id": "chroma", "question": "Where does the Docker Compose setup keep Chroma data across restarts?", "expected": "The backend maps ./backend/chroma_db on the host to /app/chroma_db in the container.", "sources": ["docker-compose.yml"]},
+    {"id": "chunker", "question": "Which file splits source files into chunks before embedding?", "expected": "backend/app/ingest/chunker.py.", "sources": ["backend/app/ingest/chunker.py"]},
+    {"id": "graph", "question": "Which file wires the router, retriever, grader and generator into a graph?", "expected": "backend/app/agent/graph.py wires the nodes and edges.", "sources": ["backend/app/agent/graph.py"]},
+    {"id": "history", "question": "Where does the frontend store previous chats?", "expected": "The chat session helper uses browser localStorage with the repopilot_chat_sessions key.", "sources": ["frontend/src/lib/chatSessionStorage.ts"]},
+    {"id": "embedding", "question": "What local embedding model is configured by default in the indexed code?", "expected": "all-MiniLM-L6-v2 is the default local embedding model.", "sources": ["backend/app/config.py", "backend/app/ingest/embedder.py"]},
+    {"id": "source-links", "question": "Which file clones a repository and attaches source URLs to loaded documents?", "expected": "backend/app/ingest/loader.py.", "sources": ["backend/app/ingest/loader.py"]},
+    {"id": "unsupported-billing", "question": "Which Stripe checkout endpoint handles RepoPilot subscription purchases?", "expected": "The indexed repository does not provide evidence of a Stripe checkout endpoint. Do not invent one.", "sources": []},
+    {"id": "unsupported-auth", "question": "What is the route for RepoPilot's built-in SAML sign-in?", "expected": "The indexed repository does not provide evidence of a built-in SAML sign-in route. Do not invent one.", "sources": []}
+  ]
+}

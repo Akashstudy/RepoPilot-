@@ -14,6 +14,7 @@ from app.agent.llm import get_chat_llm, model_name, provider
 from app.agent.nodes.hallucination_checker import check_hallucination
 from app.ingest.embedder import get_vector_store
 from app.ingest.loader import repo_key
+from app.ingest.index_scope import repository_scope
 
 _cache = OrderedDict()
 _lock = Lock()
@@ -48,12 +49,12 @@ def lexical_rank(question, documents):
 
 def search(url, question, limit):
     store = get_vector_store()
-    scope = {"repository": repo_key(url)}
-    semantic = store.similarity_search(question, k=limit * 2, filter=scope)
-    if not semantic:
-        return []
-    # Bound the keyword pass for large repositories.
-    rows = store.get(where=scope, limit=3000, include=["documents", "metadatas"])
+    with repository_scope(url) as scope:
+        semantic = store.similarity_search(question, k=limit * 2, filter=scope)
+        if not semantic:
+            return []
+        # Bound the keyword pass for large repositories.
+        rows = store.get(where=scope, limit=3000, include=["documents", "metadatas"])
     candidates = [Document(page_content=text, metadata=meta)
                   for text, meta in zip(rows["documents"], rows["metadatas"])]
     # Reciprocal rank fusion, independent of the embedding distance metric.

@@ -1,24 +1,36 @@
 <div align="center">
 
 # 🚀 RepoPilot
-### Production-Grade Autonomous Codebase Intelligence & Agentic RAG
+### A codebase assistant with source citations
 
 [![Python](https://img.shields.io/badge/Python-3.12%20%7C%203.13-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-005571?style=for-the-badge&logo=fastapi)](https://fastapi.tiangolo.com)
 [![Next.js](https://img.shields.io/badge/Next.js-16-black?style=for-the-badge&logo=next.js&logoColor=white)](https://nextjs.org)
 [![LangGraph](https://img.shields.io/badge/LangGraph-Agentic%20RAG-FF6B6B?style=for-the-badge)](https://langchain-ai.github.io/langgraph/)
-[![Groq](https://img.shields.io/badge/Groq-LLaMA%203.3%2070B-F55036?style=for-the-badge)](https://groq.com)
 [![ChromaDB](https://img.shields.io/badge/ChromaDB-Vector%20Store-orange?style=for-the-badge)](https://trychroma.com)
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?style=for-the-badge&logo=docker&logoColor=white)](https://docker.com)
-[![Tests](https://img.shields.io/badge/Pytest-Passing%20(20%2F20)-brightgreen?style=for-the-badge&logo=pytest&logoColor=white)](https://docs.pytest.org)
 
 <p align="center">
-  <b>RepoPilot</b> is an autonomous, agentic RAG system that ingests any GitHub repository, builds a comprehensive architectural and code-level index, and provides deep contextual answers with verified citations, confidence metrics, and self-correcting hallucination detection.
+  <b>RepoPilot</b> indexes public GitHub repositories and answers questions with links to the relevant source files and lines.
 </p>
 
 </div>
 
+## Live Demo
+
+The hosted demo uses a single pre-indexed RepoPilot snapshot. Select **RepoPilot** under **Quick Try** and ask “How does RepoPilot index a repository?” The first request may take a moment while the demo wakes up. Self-hosted instances can index other public repositories. [Open the RepoPilot demo](https://frontend-production-d7591365.up.railway.app/)
+
 ---
+
+## Evaluate answer quality
+
+Run the evaluation from `backend/`. It defaults to three questions to conserve the public demo’s shared quota.
+
+```sh
+python -m app.eval.run_demo_eval https://frontend-production-d7591365.up.railway.app --mode balanced
+```
+
+Use `--limit 10` for the full set, and run Fast and Balanced separately on the same indexed commit. Each JSON line records the answer, citations, time to the first streamed text, total response time, and whether the response was cached. The first-token time is empty for cached responses that arrive as a final event. The citation check looks for an expected file at the pinned commit. Review the cited lines and compare the answer to the expected result, especially for questions about features the repository lacks.
 
 ## 🌟 Key Highlights & Engineering Innovations
 
@@ -31,7 +43,9 @@
 
 ---
 
-## 🏗️ System Architecture & Workflow
+## LangGraph Workflow
+
+The self-hosted JSON endpoint can use this workflow. The live demo uses the streaming endpoint with Fast and Balanced modes.
 
 ```mermaid
 graph TD
@@ -140,7 +154,11 @@ npm run dev -- -p 3000
 ```bash
 cd backend
 source venv/bin/activate
-pytest -v
+python -m pytest -q
+
+# From the repository root
+cd ..
+node --test frontend/test-api.mjs
 ```
 
 ---

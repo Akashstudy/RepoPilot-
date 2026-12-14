@@ -29,6 +29,7 @@ from app.agent.answers import events
 from app.agent.graph import get_agent
 from app.agent.state import GraphState
 from app.ingest.embedder import ingest_git_repo, get_vector_store, get_vector_store_stats
+from app.ingest.index_scope import repository_scope
 from app.ingest.loader import RepositoryCloneError, repo_key, validate_git_repo_url
 
 # ── Logging ──────────────────────────────────────────────
@@ -55,9 +56,16 @@ def enforce_demo_limit(repo_url: str):
         demo_requests.append(now)
 
 
+def indexed_chunks(repo, store=None, limit=None):
+    with repository_scope(repo) as scope:
+        store = get_vector_store() if store is None else store
+        kwargs = {"limit": limit} if limit is not None else {}
+        return len(store.get(where=scope, include=[], **kwargs)["ids"])
+
+
 def seed_demo_repository():
     repo = settings.demo_repository
-    if not get_vector_store().get(where={"repository": repo_key(repo)}, limit=1, include=[])["ids"]:
+    if not indexed_chunks(repo, limit=1):
         ingest_git_repo(repo)
 
 
@@ -204,7 +212,7 @@ async def ingest(request: IngestRequest):
         logger.info(f"Starting deep codebase ingestion for repo URL {validated_url}...")
         
         vector_store = await asyncio.to_thread(ingest_git_repo, validated_url)
-        count = len(vector_store.get(where={"repository": repo_key(validated_url)}, include=[])["ids"])
+        count = await asyncio.to_thread(indexed_chunks, validated_url, vector_store)
         return IngestResponse(
             message=f"Successfully analyzed and indexed {validated_url}",
             repo=validated_url,
@@ -212,10 +220,7 @@ async def ingest(request: IngestRequest):
         )
     except RepositoryCloneError as error:
         logger.warning("Repository download failed", exc_info=True)
-        saved = await asyncio.to_thread(
-            lambda: get_vector_store().get(where={"repository": repo_key(validated_url)}, include=[])
-        )
-        count = len(saved["ids"])
+        count = await asyncio.to_thread(indexed_chunks, validated_url)
         if count:
             return IngestResponse(message="Repository download failed. Using the saved index.",
                                   repo=validated_url, chunks_stored=count, reused_index=True)

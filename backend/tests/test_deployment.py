@@ -52,3 +52,54 @@ def test_clone_failure_only_reuses_index_for_requested_repository(monkeypatch):
     missing = client.post("/ingest", json={"repo_url": "https://github.com/Other/Repo.git"})
     assert missing.status_code == 502
     assert "no saved index" in missing.json()["detail"]
+
+
+def test_refresh_only_publishes_a_complete_index(tmp_path, monkeypatch):
+    import pytest
+    from langchain_chroma import Chroma
+    from langchain_core.documents import Document
+    from langchain_core.embeddings import Embeddings
+
+    from app.config import settings
+    from app.ingest import embedder
+    from app.ingest.index_scope import repository_scope
+
+    class FixedEmbedding(Embeddings):
+        def embed_documents(self, texts):
+            return [[1.0, 0.0] for _ in texts]
+
+        def embed_query(self, text):
+            return [1.0, 0.0]
+
+    repository = "https://github.com/example/project"
+    monkeypatch.setattr(settings, "chroma_persist_dir", str(tmp_path))
+    store = Chroma(embedding_function=FixedEmbedding(), persist_directory=str(tmp_path))
+    monkeypatch.setattr(embedder, "get_vector_store", lambda: store)
+    store.add_documents([Document(page_content="old version", metadata={"repository": repository})])
+    other = "https://github.com/example/other"
+    store.add_documents([Document(page_content="unrelated", metadata={"repository": other})])
+    replacement = [Document(page_content=f"new chunk {i}", metadata={"repository": repository})
+                   for i in range(101)]
+
+    def visible():
+        with repository_scope(repository) as scope:
+            return store.get(where=scope, include=["documents"])["documents"]
+
+    add_documents = store.add_documents
+
+    def interrupted(batch):
+        assert visible() == ["old version"]
+        if len(batch) == 1:
+            raise RuntimeError("simulated interruption")
+        return add_documents(batch)
+
+    with patch.object(store, "add_documents", side_effect=interrupted):
+        with pytest.raises(RuntimeError, match="simulated interruption"):
+            embedder.embed_and_store(replacement, repo_name="project")
+
+    assert visible() == ["old version"]
+    assert store.get(where={"index_owner": repository}, include=[])["ids"] == []
+    embedder.embed_and_store(replacement, repo_name="project")
+    assert set(visible()) == {doc.page_content for doc in replacement}
+    assert store.get(where={"repository": repository}, include=[])["ids"] == []
+    assert store.get(where={"repository": other}, include=["documents"])["documents"] == ["unrelated"]
