@@ -33,7 +33,7 @@ def repository_scope(url):
 def publish_index(repository, index):
     pointer = _pointer(repository)
     pointer.parent.mkdir(parents=True, exist_ok=True)
-    temporary = pointer.with_suffix(f".{uuid4().hex}.tmp")
+    temporary = pointer.with_name(f".{uuid4().hex}.tmp")
     try:
         temporary.write_text(index, encoding="utf-8")
         temporary.replace(pointer)

@@ -123,13 +123,13 @@ export default function Home() {
         </div>
         
         <div className="sidebar-content">
-          {!demoMode && <RepoIngester
+          <RepoIngester
             onIngestSuccess={(repo) => {
               setActiveRepo(repo);
               setCurrentSessionId(null);
             }} 
             activeRepo={activeRepo}
-          />}
+          />
         </div>
         
         <div className="sidebar-footer">
@@ -156,7 +156,8 @@ export default function Home() {
       {/* Main Content */}
       <main className="main-content">
         {activeRepo ? (
-          <ChatInterface 
+          <ChatInterface
+            key={activeRepo}
             activeRepo={activeRepo} 
             currentSessionId={currentSessionId}
             onSelectSession={handleSelectSession}

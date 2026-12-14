@@ -1,7 +1,8 @@
 # Environment variables & secrets
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+*.tsbuildinfo
 *.env
 
 # Python virtual environment & cache

@@ -70,3 +70,41 @@ def test_demo_status_hides_model_metadata(monkeypatch):
         "configured": False,
         "error": "The demo model is unavailable.",
     }
+
+
+@pytest.mark.parametrize("endpoint", ["/ask", "/ask/stream"])
+def test_rejects_blank_question(endpoint):
+    response = client.post(endpoint, json={
+        "question": "  \t\n",
+        "repo_url": "https://github.com/Akashstudy/RepoPilot-",
+    })
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "question"]
+
+
+def test_demo_accepts_another_public_repository(monkeypatch):
+    from collections import deque
+    from unittest.mock import Mock
+    from app import api
+
+    repo = "https://github.com/example/another"
+    monkeypatch.setattr(api.settings, "demo_repository", "https://github.com/Akashstudy/RepoPilot-")
+    monkeypatch.setattr(api, "demo_requests", deque())
+    monkeypatch.setattr(api, "configuration_error", lambda: None)
+    store = Mock()
+    store.get.return_value = {"ids": ["chunk"]}
+    ingest = Mock(return_value=store)
+    monkeypatch.setattr(api, "ingest_git_repo", ingest)
+    monkeypatch.setattr(api, "events", lambda req: iter([
+        {"type": "done", "answer": req.repo_url, "citations": []}
+    ]))
+    for invalid in ["https://example.com/a/b", "https://github.com/a/b/tree/main"]:
+        assert client.post("/ingest", json={"repo_url": invalid}).status_code == 400
+    result = client.post("/ingest", json={"repo_url": repo})
+    assert result.status_code == 200 and result.json()["repo"] == repo
+    ingest.assert_called_once_with(repo)
+    assert store.get.call_args.kwargs["where"] == {"repository": repo}
+    payload = {"repo_url": repo, "question": "What does this do?"}
+    assert client.post("/ask", json=payload).json()["answer"] == repo
+    assert repo in client.post("/ask/stream", json=payload).text
+    assert len(api.demo_requests) == 3

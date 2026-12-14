@@ -18,7 +18,7 @@
 
 ## Live Demo
 
-The hosted demo uses a single pre-indexed RepoPilot snapshot. Select **RepoPilot** under **Quick Try** and ask “How does RepoPilot index a repository?” The first request may take a moment while the demo wakes up. Self-hosted instances can index other public repositories. [Open the RepoPilot demo](https://frontend-production-d7591365.up.railway.app/)
+Paste the root URL of a public GitHub repository under **Ingest Repository**. Wait for indexing to finish, then ask a question. To try the pre-indexed example, select **RepoPilot** under **Quick Try**. Demo indexing and questions share a 12-request hourly limit per server process. [Open the RepoPilot demo](https://frontend-production-d7591365.up.railway.app/)
 
 ---
 
@@ -129,12 +129,15 @@ Open **`http://localhost:3000`** in your browser.
 
 ### Option B: Local Manual Setup
 
+Use Python 3.12 and Node 24. Start each terminal in the repository root. For manual setup, copy .env.example to backend/.env and set the provider key there. Keep existing environment files private.
+
 #### 1. Backend (FastAPI)
 ```bash
 cd backend
 python3 -m venv venv
 source venv/bin/activate
-pip install -r requirements.txt
+python -m pip install -r requirements-api.txt pytest pytest-asyncio
+export USE_CHROMA_MINILM=1
 
 # Start backend server
 uvicorn app.api:app --host 0.0.0.0 --port 8000 --reload
@@ -143,7 +146,7 @@ uvicorn app.api:app --host 0.0.0.0 --port 8000 --reload
 #### 2. Frontend (Next.js)
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev -- -p 3000
 ```
 
@@ -154,7 +157,7 @@ npm run dev -- -p 3000
 ```bash
 cd backend
 source venv/bin/activate
-python -m pytest -q
+USE_CHROMA_MINILM=1 python -m pytest -q
 
 # From the repository root
 cd ..

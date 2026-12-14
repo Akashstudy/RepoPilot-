@@ -10,6 +10,7 @@ Endpoints:
 """
 
 import time
+import re
 import logging
 import uuid
 import asyncio
@@ -30,7 +31,7 @@ from app.agent.graph import get_agent
 from app.agent.state import GraphState
 from app.ingest.embedder import ingest_git_repo, get_vector_store, get_vector_store_stats
 from app.ingest.index_scope import repository_scope
-from app.ingest.loader import RepositoryCloneError, repo_key, validate_git_repo_url
+from app.ingest.loader import RepositoryCloneError, validate_git_repo_url
 
 # ── Logging ──────────────────────────────────────────────
 logging.basicConfig(
@@ -44,9 +45,16 @@ demo_requests = deque()
 demo_requests_lock = Lock()
 
 
-def enforce_demo_limit(repo_url: str):
-    if repo_key(repo_url) != repo_key(settings.demo_repository):
-        raise HTTPException(status_code=403, detail="This demo uses the pre-indexed RepoPilot repository.")
+def validate_target(url: str) -> str:
+    url = validate_git_repo_url(url)
+    if settings.demo_repository and not re.fullmatch(
+        r"https://github[.]com/[A-Za-z0-9-]+/(?![.]+$)[A-Za-z0-9_.-]+", url, re.I | re.ASCII
+    ):
+        raise ValueError("Paste a public GitHub repository URL such as https://github.com/owner/repo.")
+    return url
+
+
+def enforce_demo_limit():
     now = time.monotonic()
     with demo_requests_lock:
         while demo_requests and now - demo_requests[0] >= 3600:
@@ -104,7 +112,7 @@ app.add_middleware(
 # ── Request / Response Models ────────────────────────────
 class AskRequest(BaseModel):
     mode: Optional[Literal["fast", "balanced", "deep"]] = None
-    question: str = Field(..., min_length=1, description="The question to ask")
+    question: str = Field(..., min_length=1, pattern=r"\S", description="The question to ask")
     repo_url: str = Field(..., description="The repository URL to query against")
     session_id: Optional[str] = Field(
         default=None, description="Session ID (auto-generated if not provided)"
@@ -201,12 +209,13 @@ async def ingest(request: IngestRequest):
     Ingest a git repository by cloning, analyzing codebase architecture,
     chunking source files, and indexing vectors in Chroma DB.
     """
-    if settings.demo_repository:
-        raise HTTPException(status_code=403, detail="This demo already has an indexed repository.")
     try:
-        validated_url = validate_git_repo_url(request.repo_url)
+        validated_url = validate_target(request.repo_url)
     except ValueError as val_err:
         raise HTTPException(status_code=400, detail=str(val_err))
+
+    if settings.demo_repository:
+        enforce_demo_limit()
 
     try:
         logger.info(f"Starting deep codebase ingestion for repo URL {validated_url}...")
@@ -232,22 +241,22 @@ async def ingest(request: IngestRequest):
         raise
     except Exception as e:
         logger.error(f"Ingestion failed: {e}", exc_info=True)
+        if settings.demo_repository:
+            raise HTTPException(status_code=500, detail="Unable to index this repository.") from e
         raise HTTPException(status_code=500, detail=f"Ingestion failed: {str(e)}")
 
 
 def prepare(request):
     try:
-        request.repo_url = validate_git_repo_url(request.repo_url)
+        request.repo_url = validate_target(request.repo_url)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
-    if not request.question.strip():
-        raise HTTPException(status_code=422, detail="Enter a question.")
     if error := configuration_error():
         raise HTTPException(status_code=503, detail="The demo model is unavailable." if settings.demo_repository else error)
     if settings.demo_repository:
         if len(request.question) > 1000:
             raise HTTPException(status_code=422, detail="Keep demo questions under 1,000 characters.")
-        enforce_demo_limit(request.repo_url)
+        enforce_demo_limit()
         request.mode = "fast" if request.mode == "fast" else "balanced"
     return request.session_id or str(uuid.uuid4())
 

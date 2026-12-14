@@ -7,7 +7,7 @@ This setup runs on a laptop or a private Linux server. Only the frontend listens
 Install Git and Docker with Compose v2. In a terminal run
 
 ```sh
-git clone -b feat/gemini https://github.com/Akashstudy/RepoPilot-.git
+git clone https://github.com/Akashstudy/RepoPilot-.git
 cd RepoPilot-
 cp .env.example .env
 ```
@@ -58,7 +58,7 @@ python -m pip install -r requirements-api.txt pytest pytest-asyncio
 USE_CHROMA_MINILM=1 python -m pytest -q
 ```
 
-The container build uses the Next.js standalone server and packages the FastAPI runtime separately. Evaluation and event pipeline dependencies remain in backend/requirements.txt. For a network with a private certificate authority, both Dockerfiles accept an optional BuildKit secret named ca containing the trusted PEM bundle for package downloads.
+The container build uses the Next.js standalone server and packages the FastAPI runtime separately. Evaluation and event pipeline dependencies remain in backend/requirements.txt.
 
 ## Answer modes and index migration
 
